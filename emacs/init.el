@@ -400,8 +400,7 @@
 (use-package agent-shell
   :ensure t
   :ensure-system-package
-  ((claude . "brew install claude-code")
-   (claude-agent-acp . "npm install -g @agentclientprotocol/claude-agent-acp"))
+  ((claude-agent-acp . "npm install -g @agentclientprotocol/claude-agent-acp"))
   :commands (al/agent-latest-show al/agent-shell-switch-tree)
   :init
   (define-key al/meta-spc-map (kbd "a t") 'al/agent-shell-switch-tree)
