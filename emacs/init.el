@@ -394,9 +394,16 @@
   :config nil)
 
 (use-package agent-shell
-    :ensure t
-    :ensure-system-package
-    ;; Add agent installation configs here
-    ((claude . "brew install claude-code")
-     (claude-agent-acp . "npm install -g @agentclientprotocol/claude-agent-acp")))
+  :ensure t
+  :ensure-system-package
+  ((claude . "brew install claude-code")
+   (claude-agent-acp . "npm install -g @agentclientprotocol/claude-agent-acp"))
+  :bind (("C-x B" . agent-shell-switch-buffer))
+  :init
+  (define-key al/meta-spc-map (kbd "a t") 'agent-shell-anthropic-start-claude-code))
+
+(use-package markdown-mode
+  :config
+  (setq markdown-command "pandoc -f gfm -t html5"))
+
 
