@@ -24,6 +24,9 @@
   :config
   (global-auto-revert-mode t)
 
+  ;; long lines: switch to so-long-mode instead of hanging
+  (global-so-long-mode 1)
+
   ;; server, so emacsclient can connect
   (require 'server)
   (unless (server-running-p) (server-start))
