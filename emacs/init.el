@@ -24,6 +24,10 @@
   :config
   (global-auto-revert-mode t)
 
+  ;; server, so emacsclient can connect
+  (require 'server)
+  (unless (server-running-p) (server-start))
+
   ;; meta space
   (defvar al/meta-spc-map (make-sparse-keymap))
   (global-set-key (kbd "M-SPC") al/meta-spc-map)
@@ -398,12 +402,189 @@
   :ensure-system-package
   ((claude . "brew install claude-code")
    (claude-agent-acp . "npm install -g @agentclientprotocol/claude-agent-acp"))
-  :bind (("C-x B" . agent-shell-switch-buffer))
+  :commands (al/agent-latest-show al/agent-shell-switch-tree)
   :init
-  (define-key al/meta-spc-map (kbd "a t") 'agent-shell-anthropic-start-claude-code))
+  (define-key al/meta-spc-map (kbd "a t") 'al/agent-shell-switch-tree)
+  (define-key al/meta-spc-map (kbd "a n") 'agent-shell-anthropic-start-claude-code)
+  (define-key al/meta-spc-map (kbd "a l") 'al/agent-latest-show)
+  (define-key al/meta-spc-map (kbd "a r") 'agent-shell-restart)
+  (define-key al/meta-spc-map (kbd "a f") 'agent-shell-fork)
+  :config
+  ;; fork: remember the parent shell and its last agent message
+  (defvar-local al/agent-shell--last-message nil
+    "Text of the latest agent message in this shell.")
+  (defvar-local al/agent-shell--last-message-key nil
+    "Message group of `al/agent-shell--last-message'.")
+  (defvar-local al/agent-shell-fork-info nil
+    "Plist (:parent NAME :time TIME :message TEXT) when this shell is a fork.")
+  (defvar al/agent-shell--forking nil
+    "Fork info for the shell being created by `agent-shell-fork'.")
+
+  (defun al/agent-shell--fork-capture (orig &rest args)
+    (let* ((parent (agent-shell--current-shell))
+           (al/agent-shell--forking
+            (when parent
+              (list :parent (buffer-name parent)
+                    :parent-buffer parent
+                    :time (current-time)
+                    :message (buffer-local-value 'al/agent-shell--last-message
+                                                 parent)))))
+      (apply orig args)))
+  (advice-add 'agent-shell-fork :around #'al/agent-shell--fork-capture)
+
+  (defun al/agent-shell--fork-adopt ()
+    (when al/agent-shell--forking
+      (setq al/agent-shell-fork-info al/agent-shell--forking)))
+  (add-hook 'agent-shell-mode-hook #'al/agent-shell--fork-adopt)
+
+  (defun al/agent-shell--fork-summary (info)
+    (let ((msg (string-trim
+                (replace-regexp-in-string "[ \t\n]+" " "
+                                          (or (plist-get info :message) "")))))
+      ;; the graphical header is SVG and doesn't escape its text, so
+      ;; swap out XML-special characters (e.g. the "<2>" in buffer names)
+      (replace-regexp-in-string
+       "[<>&]"
+       (lambda (c) (pcase c ("<" "‹") (">" "›") ("&" "＆")))
+       (format "⑂ %s %s%s"
+               (plist-get info :parent)
+               (format-time-string "%H:%M" (plist-get info :time))
+               (if (string-empty-p msg) ""
+                 (format ": “%s”" (truncate-string-to-width msg 40 nil nil "…"))))
+       t t)))
+
+  ;; switch buffer: shells as a tree, forks under their parent
+  (defun al/agent-shell--parent (shell)
+    (when-let* ((info (buffer-local-value 'al/agent-shell-fork-info shell))
+                (parent (or (plist-get info :parent-buffer)
+                            (get-buffer (plist-get info :parent)))))
+      (and (buffer-live-p parent) (not (eq parent shell)) parent)))
+
+  (defun al/agent-shell--tree-candidates ()
+    "Return (LABEL . SHELL) pairs in tree order, most recent roots first."
+    (let* ((shells (agent-shell-buffers))
+           (children (lambda (parent)
+                       (seq-sort-by
+                        (lambda (b) (float-time
+                                     (plist-get (buffer-local-value
+                                                 'al/agent-shell-fork-info b)
+                                                :time)))
+                        #'<
+                        (seq-filter (lambda (b) (eq (al/agent-shell--parent b)
+                                                    parent))
+                                    shells))))
+           result)
+      (cl-labels ((walk (shell prefix depth lastp)
+                    (push (cons (concat (if (zerop depth) ""
+                                          (concat prefix (if lastp "└─ " "├─ ")))
+                                        (buffer-name shell))
+                                shell)
+                          result)
+                    (let ((kids (funcall children shell))
+                          (next (if (zerop depth) ""
+                                  (concat prefix (if lastp "   " "│  ")))))
+                      (while kids
+                        (walk (car kids) next (1+ depth) (null (cdr kids)))
+                        (setq kids (cdr kids))))))
+        (dolist (shell shells)
+          (unless (memq (al/agent-shell--parent shell) shells)
+            (walk shell "" 0 t))))
+      (nreverse result)))
+
+  (defun al/agent-shell-switch-tree ()
+    "Switch to an agent shell, picked from a tree of shells and their forks."
+    (interactive)
+    (let* ((cands (or (al/agent-shell--tree-candidates)
+                      (user-error "No agent shells")))
+           (annotate
+            (lambda (label)
+              (when-let* ((info (buffer-local-value
+                                 'al/agent-shell-fork-info
+                                 (cdr (assoc label cands)))))
+                (propertize (format-time-string "  ⑂ %H:%M" (plist-get info :time))
+                            'face 'completions-annotations))))
+           (label (completing-read
+                   "Agent shell: "
+                   (lambda (str pred action)
+                     (if (eq action 'metadata)
+                         `(metadata (display-sort-function . identity)
+                                    (cycle-sort-function . identity)
+                                    (annotation-function . ,annotate))
+                       (complete-with-action action cands str pred)))
+                   nil t))
+           (shell (cdr (assoc label cands))))
+      (switch-to-buffer (or (when agent-shell-prefer-viewport-interaction
+                              (agent-shell-viewport--buffer
+                               :shell-buffer shell :existing-only t))
+                            shell))))
+
+  ;; header: after the project name, show the path and fork info
+  (defun al/agent-shell--header-extend (orig state &rest args)
+    (let* ((model (apply orig state args))
+           (cell (assq :project-name model))
+           (shell (map-elt state :buffer)))
+      (when (and cell (buffer-live-p shell))
+        (with-current-buffer shell
+          (setcdr cell
+                  (concat (cdr cell) "  "
+                          (abbreviate-file-name
+                           (directory-file-name (agent-shell-cwd)))
+                          (when al/agent-shell-fork-info
+                            (concat "  " (al/agent-shell--fork-summary
+                                          al/agent-shell-fork-info)))))))
+      model))
+  (advice-add 'agent-shell--make-header-model
+              :around #'al/agent-shell--header-extend)
+
+  ;; latest message: a buffer that always shows the agent's latest message
+  (defvar al/agent-latest-buffer-name "*Agent Latest*")
+  (defvar al/agent-latest--key nil
+    "(SHELL-BUFFER . MESSAGE-GROUP) of the message currently shown.")
+
+  (defun al/agent-latest--buffer ()
+    (or (get-buffer al/agent-latest-buffer-name)
+        (with-current-buffer (get-buffer-create al/agent-latest-buffer-name)
+          (if (fboundp 'gfm-mode) (gfm-mode) (text-mode))
+          (visual-line-mode 1)
+          (setq buffer-read-only t)
+          (current-buffer))))
+
+  (defun al/agent-latest--on-chunk (event)
+    "Append the chunk in EVENT, starting over when a new message begins."
+    (let ((text (map-nested-elt event '(:data :text-chunk)))
+          (key (cons (current-buffer)
+                     (map-elt agent-shell--state :chunked-group-count)))
+          (shell-name (buffer-name)))
+      (when text
+        (unless (equal key al/agent-shell--last-message-key)
+          (setq al/agent-shell--last-message-key key
+                al/agent-shell--last-message ""))
+        (setq al/agent-shell--last-message
+              (concat al/agent-shell--last-message text))
+        (with-current-buffer (al/agent-latest--buffer)
+          (let ((inhibit-read-only t))
+            (unless (equal key al/agent-latest--key)
+              (setq al/agent-latest--key key)
+              (erase-buffer)
+              (setq header-line-format
+                    (format " %s  %s" shell-name (format-time-string "%T"))))
+            (save-excursion
+              (goto-char (point-max))
+              (insert text)))))))
+
+  (defun al/agent-latest--subscribe ()
+    (agent-shell-subscribe-to
+     :shell-buffer (current-buffer)
+     :event 'agent-message-chunk
+     :on-event #'al/agent-latest--on-chunk))
+  (add-hook 'agent-shell-mode-hook #'al/agent-latest--subscribe)
+
+  (defun al/agent-latest-show ()
+    "Show the buffer with the latest agent message."
+    (interactive)
+    (display-buffer (al/agent-latest--buffer))))
 
 (use-package markdown-mode
   :config
   (setq markdown-command "pandoc -f gfm -t html5"))
-
 
