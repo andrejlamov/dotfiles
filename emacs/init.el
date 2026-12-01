@@ -536,6 +536,23 @@
   (advice-add 'agent-shell--make-header-model
               :around #'al/agent-shell--header-extend)
 
+  ;; header: drop the big icon, keep just the two text lines
+  (defun al/agent-shell--header-compact (geometry)
+    (let* ((char-height (map-elt geometry :char-height))
+           (font-size (map-elt geometry :font-size))
+           (pad (/ font-size 4))
+           (top-y (+ pad font-size))
+           ;; the renderer puts the bottom line this far below the top one
+           (bottom-y (+ top-y char-height (- char-height font-size))))
+      (map-put! geometry :image-width 0)
+      (map-put! geometry :image-height 0)
+      (map-put! geometry :icon-text-x (map-elt geometry :icon-x))
+      (map-put! geometry :icon-text-y top-y)
+      (map-put! geometry :total-height (+ bottom-y (* 2 pad)))
+      geometry))
+  (advice-add 'agent-shell--svg-header-geometry
+              :filter-return #'al/agent-shell--header-compact)
+
   ;; latest message: a buffer that always shows the agent's latest message
   (defvar al/agent-latest-buffer-name "*Agent Latest*")
   (defvar al/agent-latest--key nil
