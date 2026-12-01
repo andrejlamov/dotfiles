@@ -344,7 +344,8 @@
 
 
 (use-package crux
-  :config
+  :ensure t
+  :init
   (define-key al/meta-spc-map (kbd "w t") 'crux-transpose-windows))
 
 (use-package rotate
