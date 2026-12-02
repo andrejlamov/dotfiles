@@ -232,8 +232,49 @@
   (keymap-set vertico-map "C-:" #'vertico-quick-insert))
 
 (use-package marginalia
+  :init
+  (marginalia-mode)
   :config
-  (marginalia-mode))
+  ;; Buffers: the file/directory column uses all the space left on the
+  ;; line and is only truncated when it doesn't fit. Agent-shell buffers
+  ;; also show whether they run over TRAMP or locally.
+  (defun al/marginalia--space-left (cand used)
+    "Columns left after CAND and USED annotation columns."
+    (let* ((win (or (active-minibuffer-window) (selected-window)))
+           (cand-col (max (string-width (if (stringp cand) cand ""))
+                          (buffer-local-value 'marginalia--cand-width-max
+                                              (window-buffer win)))))
+      (max 10 (- (window-width win) cand-col used 2))))
+
+  (defun al/marginalia-annotate-buffer (cand)
+    (when-let* ((buffer (get-buffer cand)))
+      (if (not (buffer-live-p buffer))
+          (marginalia-annotate-buffer cand)
+        (let* ((host (and (provided-mode-derived-p
+                           (buffer-local-value 'major-mode buffer)
+                           'agent-shell-mode)
+                          (or (file-remote-p
+                               (buffer-local-value 'default-directory buffer)
+                               'host)
+                              'local)))
+               (head (if host
+                         (marginalia--fields
+                          ((if (stringp host) (format "tramp:%s" host) "local")
+                           :width 20 :face (if (stringp host) 'warning 'success))
+                          ((marginalia--buffer-status buffer)))
+                       (marginalia--fields
+                        ((marginalia--buffer-status buffer)))))
+               (file (marginalia--buffer-file buffer))
+               (room (al/marginalia--space-left
+                      cand (+ (string-width head)
+                              (string-width marginalia-separator)))))
+          (concat head marginalia-separator
+                  (propertize (if (> (string-width file) room)
+                                  (marginalia--truncate file (- room))
+                                file)
+                              'face 'marginalia-file-name))))))
+  (setf (alist-get 'buffer marginalia-annotators)
+        '(al/marginalia-annotate-buffer marginalia-annotate-buffer builtin none)))
 
 (use-package embark
   :ensure t
@@ -243,6 +284,74 @@
   :custom
   ;; After a prefix key, C-h lists its bindings via completion.
   (prefix-help-command #'embark-prefix-help-command))
+
+;; Buffer switching with live preview. In `consult-buffer', type a
+;; narrowing key then SPC to filter: b buffers, f recent files,
+;; m bookmarks, p project buffers/files, SPC hidden buffers.
+(use-package consult
+  :ensure t
+  :bind
+  (("C-x b" . consult-buffer)
+   ("C-x 4 b" . consult-buffer-other-window)
+   ("C-x 5 b" . consult-buffer-other-frame)
+   ("C-x t b" . consult-buffer-other-tab)
+   ("C-x r b" . consult-bookmark)
+   ("C-x p b" . consult-project-buffer))
+  :config
+  ;; Agent shells (narrow a) and shells (narrow s) get their own groups
+  ;; in `consult-buffer' and are left out of the plain Buffer group.
+  (defvar al/consult-agent-shell-modes '(agent-shell-mode))
+  (defvar al/consult-shell-modes
+    '(shell-mode eshell-mode vterm-mode term-mode))
+
+  (defun al/consult--shell-buffer-p (buffer)
+    (apply #'provided-mode-derived-p
+           (buffer-local-value 'major-mode buffer)
+           (append al/consult-agent-shell-modes al/consult-shell-modes)))
+
+  (defun al/consult--agent-shell-buffers ()
+    (consult--buffer-query :mode al/consult-agent-shell-modes
+                           :sort 'visibility :as #'consult--buffer-pair))
+  (defun al/consult--shell-buffers ()
+    (consult--buffer-query :mode al/consult-shell-modes
+                           :sort 'visibility :as #'consult--buffer-pair))
+  (defun al/consult--non-shell-buffers ()
+    (consult--buffer-query :sort 'visibility :as #'consult--buffer-pair
+                           :predicate (lambda (b) (not (al/consult--shell-buffer-p b)))))
+
+  (defun al/consult--buffer-source (name narrow items)
+    (list :name name :narrow narrow :category 'buffer
+          :face 'consult-buffer :history 'buffer-name-history
+          :state #'consult--buffer-state :items items))
+
+  (defvar al/consult-source-agent-shell
+    (al/consult--buffer-source "Agent Shell" ?a #'al/consult--agent-shell-buffers))
+  (defvar al/consult-source-shell
+    (al/consult--buffer-source "Shell" ?s #'al/consult--shell-buffers))
+
+  (setq consult-source-buffer
+        (plist-put consult-source-buffer :items #'al/consult--non-shell-buffers))
+
+  (dolist (source '(al/consult-source-shell al/consult-source-agent-shell))
+    (unless (memq source consult-buffer-sources)
+      (setq consult-buffer-sources
+            (append (list (car consult-buffer-sources) source)
+                    (cdr consult-buffer-sources))))))
+
+;; Recent files appear as a source in `consult-buffer'.
+(use-package recentf
+  :ensure nil
+  :init
+  (recentf-mode 1)
+  :custom
+  (recentf-max-saved-items 200))
+
+;; Embark actions and export (`embark-export' to an ibuffer list) on
+;; consult candidates.
+(use-package embark-consult
+  :ensure t
+  :demand t
+  :after (embark consult))
 
 ;; Persist history over Emacs restarts. Vertico sorts by history position.
 (use-package savehist
