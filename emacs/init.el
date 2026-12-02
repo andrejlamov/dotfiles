@@ -54,6 +54,28 @@
       (set-face-attribute 'default nil :height 100)
     (set-face-attribute 'default nil :height 120))
 
+  ;; emoji (needs the noto-fonts-emoji package)
+  (set-fontset-font t 'emoji "Noto Color Emoji" nil 'prepend)
+
+  ;; mode line: loud indicator when the buffer is remote (tramp)
+  (defface al/mode-line-remote
+    '((t :weight bold))
+    "Face for the remote (tramp) indicator in the mode line.")
+  (defvar al/mode-line-remote
+    '(:eval (when-let* ((remote (file-remote-p default-directory)))
+              (propertize (format " /%s:%s@%s "
+                                  (file-remote-p default-directory 'method)
+                                  (or (file-remote-p default-directory 'user)
+                                      user-login-name)
+                                  (file-remote-p default-directory 'host))
+                          'face 'al/mode-line-remote
+                          'help-echo (concat "Remote: " remote)))))
+  (put 'al/mode-line-remote 'risky-local-variable t)
+  ;; wrapped in ("" ...): a list starting with a symbol is a conditional
+  (unless (member '("" al/mode-line-remote) (default-value 'mode-line-format))
+    (setq-default mode-line-format
+                  (cons '("" al/mode-line-remote) (default-value 'mode-line-format))))
+
   ;; (defun my/apply-monochrome-bold-syntax ()
   ;;   "Strip colors from font-lock and use typography instead."
   ;;   (interactive)
@@ -606,4 +628,3 @@
 (use-package markdown-mode
   :config
   (setq markdown-command "pandoc -f gfm -t html5"))
-
