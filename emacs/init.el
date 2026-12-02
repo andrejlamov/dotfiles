@@ -237,7 +237,31 @@
   :config
   ;; Buffers: the file/directory column uses all the space left on the
   ;; line and is only truncated when it doesn't fit. Agent-shell buffers
-  ;; also show whether they run over TRAMP or locally.
+  ;; also show whether they run over TRAMP or locally, and which shell
+  ;; they were forked from.
+  (defun al/marginalia--agent-shell-fork (buffer)
+    "Fork label for agent-shell BUFFER, or nil if it isn't a fork."
+    (when-let* (((boundp 'al/agent-shell-fork-info))
+                (info (buffer-local-value 'al/agent-shell-fork-info buffer)))
+      (format "⑂ %s %s"
+              (replace-regexp-in-string "\\`.* @ " ""
+                                        (or (plist-get info :parent) "?"))
+              (format-time-string "%H:%M" (plist-get info :time)))))
+
+  (defun al/marginalia--agent-shell-fork-width ()
+    "Width of the fork column: the widest fork label, 0 if there are none."
+    (min 30 (apply #'max 0
+                   (mapcar (lambda (b)
+                             (if-let* ((label (al/marginalia--agent-shell-fork b)))
+                                 (string-width label)
+                               0))
+                           (seq-filter
+                            (lambda (b)
+                              (provided-mode-derived-p
+                               (buffer-local-value 'major-mode b)
+                               'agent-shell-mode))
+                            (buffer-list))))))
+
   (defun al/marginalia--space-left (cand used)
     "Columns left after CAND and USED annotation columns."
     (let* ((win (or (active-minibuffer-window) (selected-window)))
@@ -257,11 +281,21 @@
                                (buffer-local-value 'default-directory buffer)
                                'host)
                               'local)))
+               (fork-width (if host (al/marginalia--agent-shell-fork-width) 0))
                (head (if host
-                         (marginalia--fields
-                          ((if (stringp host) (format "tramp:%s" host) "local")
-                           :width 20 :face (if (stringp host) 'warning 'success))
-                          ((marginalia--buffer-status buffer)))
+                         (concat
+                          (marginalia--fields
+                           ((if (stringp host) (format "tramp:%s" host) "local")
+                            :width 20 :face (if (stringp host) 'warning 'success)))
+                          (when (> fork-width 0)
+                            (concat marginalia-separator
+                                    (propertize
+                                     (marginalia--truncate
+                                      (or (al/marginalia--agent-shell-fork buffer) "")
+                                      fork-width)
+                                     'face 'marginalia-key)))
+                          marginalia-separator
+                          (marginalia--buffer-status buffer))
                        (marginalia--fields
                         ((marginalia--buffer-status buffer)))))
                (file (marginalia--buffer-file buffer))
@@ -310,8 +344,16 @@
            (append al/consult-agent-shell-modes al/consult-shell-modes)))
 
   (defun al/consult--agent-shell-buffers ()
-    (consult--buffer-query :mode al/consult-agent-shell-modes
-                           :sort 'visibility :as #'consult--buffer-pair))
+    "Agent shells as a tree, forks under their parent (see agent-shell block)."
+    (if (fboundp 'al/agent-shell--tree-candidates)
+        (mapcar (lambda (c)
+                  (let* ((label (copy-sequence (car c)))
+                         (prefix (- (length label) (length (buffer-name (cdr c))))))
+                    (put-text-property 0 prefix 'face 'shadow label)
+                    (cons label (cdr c))))
+                (al/agent-shell--tree-candidates))
+      (consult--buffer-query :mode al/consult-agent-shell-modes
+                             :sort 'visibility :as #'consult--buffer-pair)))
   (defun al/consult--shell-buffers ()
     (consult--buffer-query :mode al/consult-shell-modes
                            :sort 'visibility :as #'consult--buffer-pair))
@@ -399,7 +441,9 @@
   (setq gptel-log-level 'debug))
 
 (use-package markdown-mode
-  :ensure t)
+  :ensure t
+  :config
+  (setq markdown-command "pandoc -f gfm -t html5"))
 
 (use-package org
   :ensure t
@@ -869,7 +913,3 @@
     "Show the buffer with the latest agent message."
     (interactive)
     (display-buffer (al/agent-latest--buffer))))
-
-(use-package markdown-mode
-  :config
-  (setq markdown-command "pandoc -f gfm -t html5"))
