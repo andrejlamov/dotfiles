@@ -599,6 +599,20 @@
             (walk shell "" 0 t))))
       (nreverse result)))
 
+  (defun al/agent-shell--path (shell)
+    "Return SHELL's cwd for display, as /method:user@host:path if remote."
+    (with-current-buffer shell
+      (let ((dir (agent-shell-cwd)))
+        (propertize
+         (if (file-remote-p dir)
+             (format "/%s:%s@%s:%s"
+                     (file-remote-p dir 'method)
+                     (or (file-remote-p dir 'user) user-login-name)
+                     (file-remote-p dir 'host)
+                     (directory-file-name (file-local-name dir)))
+           (abbreviate-file-name (directory-file-name dir)))
+         'face 'completions-annotations))))
+
   (defun al/agent-shell-switch-tree ()
     "Switch to an agent shell, picked from a tree of shells and their forks."
     (interactive)
@@ -606,11 +620,13 @@
                       (user-error "No agent shells")))
            (annotate
             (lambda (label)
-              (when-let* ((info (buffer-local-value
-                                 'al/agent-shell-fork-info
-                                 (cdr (assoc label cands)))))
-                (propertize (format-time-string "  ⑂ %H:%M" (plist-get info :time))
-                            'face 'completions-annotations))))
+              (let* ((shell (cdr (assoc label cands)))
+                     (info (buffer-local-value 'al/agent-shell-fork-info shell)))
+                (concat
+                 (when info
+                   (propertize (format-time-string "  ⑂ %H:%M" (plist-get info :time))
+                               'face 'completions-annotations))
+                 "  " (al/agent-shell--path shell)))))
            (label (completing-read
                    "Agent shell: "
                    (lambda (str pred action)
