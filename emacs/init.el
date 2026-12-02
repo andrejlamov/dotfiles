@@ -419,6 +419,20 @@
   (setq dired-du-size-format t)
   (add-hook 'dired-mode 'dired-du-mode))
 
+(use-package tramp
+  :ensure nil
+  :config
+  ;; use the PATH the remote login shell builds
+  (add-to-list 'tramp-remote-path 'tramp-own-remote-path)
+  ;; plain ssh pipe for async processes (needed for ACP/JSON-RPC agents)
+  (connection-local-set-profile-variables
+   'al/direct-async '((tramp-direct-async-process . t)))
+  (connection-local-set-profiles
+   '(:application tramp :protocol "ssh") 'al/direct-async)
+  ;; lamov.com: no pty for direct async (pty echo breaks ACP/JSON-RPC agents)
+  (add-to-list 'tramp-connection-properties
+               (list "\\`/ssh:\\(?:[^@:]+@\\)?lamov\\.com:" "direct-async" '("-T"))))
+
 (use-package cider
   :config nil)
 
@@ -434,6 +448,18 @@
   (define-key al/meta-spc-map (kbd "a r") 'agent-shell-restart)
   (define-key al/meta-spc-map (kbd "a f") 'agent-shell-fork)
   :config
+  ;; TRAMP: agent runs on the remote host, so give it host-local paths,
+  ;; and map the agent's plain paths back to the remote host
+  (defun al/agent-shell-tramp-path (path)
+    "Map PATH between Emacs TRAMP names and the remote agent's local paths."
+    (cond ((null path) path)
+          ((file-remote-p path) (file-local-name path))
+          ((and (file-name-absolute-p path)
+                (file-remote-p default-directory))
+           (concat (file-remote-p default-directory) path))
+          (t path)))
+  (setq agent-shell-path-resolver-function #'al/agent-shell-tramp-path)
+
   ;; fork: remember the parent shell and its last agent message
   (defvar-local al/agent-shell--last-message nil
     "Text of the latest agent message in this shell.")
