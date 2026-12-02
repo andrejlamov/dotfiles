@@ -234,6 +234,15 @@
   :config
   (marginalia-mode))
 
+(use-package embark
+  :ensure t
+  :bind
+  (("C-." . embark-act)
+   ("C-h B" . embark-bindings))
+  :custom
+  ;; After a prefix key, C-h lists its bindings via completion.
+  (prefix-help-command #'embark-prefix-help-command))
+
 ;; Persist history over Emacs restarts. Vertico sorts by history position.
 (use-package savehist
   :init
