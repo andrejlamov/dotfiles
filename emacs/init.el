@@ -481,6 +481,26 @@
           (t path)))
   (setq agent-shell-path-resolver-function #'al/agent-shell-tramp-path)
 
+  ;; Claude in Chrome: headless sessions only connect with --chrome, so
+  ;; local shells run Claude through a wrapper that adds it (TRAMP shells
+  ;; run on the remote host, where neither the wrapper nor Chrome is)
+  (defun al/agent-shell-claude-chrome (orig &rest args)
+    "Start local Claude shells with Claude in Chrome on."
+    (let ((agent-shell-anthropic-claude-environment
+           (if (file-remote-p (buffer-local-value 'default-directory
+                                                  (plist-get args :buffer)))
+               agent-shell-anthropic-claude-environment
+             (cons (concat "CLAUDE_CODE_EXECUTABLE="
+                           ;; user-emacs-directory is the .emacs.d state
+                           ;; dir, the wrapper lives next to init.el
+                           (expand-file-name "bin/claude-chrome"
+                                             (file-name-directory
+                                              user-init-file)))
+                   agent-shell-anthropic-claude-environment))))
+      (apply orig args)))
+  (advice-add 'agent-shell-anthropic-make-claude-client
+              :around #'al/agent-shell-claude-chrome)
+
   ;; TRAMP: buffer transcript appends for remote shells, write once per turn
   (defvar-local al/agent-shell--transcript-pending nil
     "List of (FILE-PATH . TEXT) waiting to be appended, newest first.")

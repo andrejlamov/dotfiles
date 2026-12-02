@@ -1,0 +1,4 @@
+#!/bin/sh
+# Claude for agent-shell, with Claude in Chrome turned on.
+# Headless (SDK) sessions only connect to Chrome when started with --chrome.
+exec "$HOME/.local/bin/claude" --chrome "$@"
