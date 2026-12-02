@@ -311,11 +311,6 @@
   :config
   (setq eglot-ignored-server-capabilities '(:semanticTokensProvider)))
 
-(use-package bufler
-  :init (bufler-mode)
-  :bind (("C-x b" . bufler-switch-buffer)
-         ("C-x B" . bufler-list)))
-
 (use-package vterm
   :config
   (add-hook 'vterm-mode-hook (lambda () (hl-line-mode -1))))
