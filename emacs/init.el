@@ -444,6 +444,15 @@
                                     "tramp.%C"
                                     (or small-temporary-file-directory
                                         tramp-compat-temporary-file-directory))))))
+  ;; keep the shared ssh master alive after TRAMP stops using it, so
+  ;; reconnects reuse it; same socket as above (%% because it's a format string)
+  (setq tramp-ssh-controlmaster-options
+        (concat "-o ControlMaster=auto"
+                " -o ControlPath="
+                (expand-file-name "tramp.%%C"
+                                  (or small-temporary-file-directory
+                                      tramp-compat-temporary-file-directory))
+                " -o ControlPersist=10000m"))
   ;; speed: no lock files on remote hosts
   (setq remote-file-name-inhibit-locks t))
 
