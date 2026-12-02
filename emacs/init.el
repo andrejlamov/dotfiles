@@ -429,9 +429,24 @@
    'al/direct-async '((tramp-direct-async-process . t)))
   (connection-local-set-profiles
    '(:application tramp :protocol "ssh") 'al/direct-async)
-  ;; lamov.com: no pty for direct async (pty echo breaks ACP/JSON-RPC agents)
+  ;; no pty for direct async (pty echo breaks ACP/JSON-RPC agents),
+  ;; and reuse TRAMP's ssh master socket instead of a fresh handshake
   (add-to-list 'tramp-connection-properties
-               (list "\\`/ssh:\\(?:[^@:]+@\\)?lamov\\.com:" "direct-async" '("-T"))))
+               (list "\\`/ssh:\\(?:[^@:]+@\\)?lamov\\.com:" "direct-async"
+                     (list "-T" "-o"
+                           (concat "ControlPath="
+                                   (expand-file-name
+                                    "tramp.%C"
+                                    (or small-temporary-file-directory
+                                        tramp-compat-temporary-file-directory))))))
+  ;; speed: no lock files on remote hosts
+  (setq remote-file-name-inhibit-locks t))
+
+(use-package vc
+  :ensure nil
+  :config
+  ;; speed: only probe for git; checking every backend is slow over TRAMP
+  (setq vc-handled-backends '(Git)))
 
 (use-package cider
   :config nil)
@@ -459,6 +474,49 @@
            (concat (file-remote-p default-directory) path))
           (t path)))
   (setq agent-shell-path-resolver-function #'al/agent-shell-tramp-path)
+
+  ;; TRAMP: buffer transcript appends for remote shells, write once per turn
+  (defvar-local al/agent-shell--transcript-pending nil
+    "List of (FILE-PATH . TEXT) waiting to be appended, newest first.")
+  (defvar al/agent-shell--transcript-flushing nil
+    "Non-nil while flushing, so appends go straight to the file.")
+
+  (defun al/agent-shell--transcript-defer (orig &rest args)
+    "Queue remote transcript appends instead of writing each chunk."
+    (let ((file-path (plist-get args :file-path)))
+      (if (and file-path (file-remote-p file-path)
+               (not al/agent-shell--transcript-flushing))
+          (push (cons file-path (plist-get args :text))
+                al/agent-shell--transcript-pending)
+        (apply orig args))))
+  (advice-add 'agent-shell--append-transcript
+              :around #'al/agent-shell--transcript-defer)
+
+  (defun al/agent-shell--transcript-flush (&optional buffer)
+    "Write queued transcript text for BUFFER, one append per file."
+    (let ((buffer (or buffer (current-buffer))))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (when al/agent-shell--transcript-pending
+            (let ((entries (nreverse al/agent-shell--transcript-pending))
+                  (al/agent-shell--transcript-flushing t))
+              (setq al/agent-shell--transcript-pending nil)
+              ;; a shell has one transcript file, so grouping keeps order
+              (dolist (group (seq-group-by #'car entries))
+                (agent-shell--append-transcript
+                 :file-path (car group)
+                 :text (mapconcat #'cdr (cdr group) "")))))))))
+
+  (defun al/agent-shell--transcript-setup ()
+    "Flush queued transcript text at turn end, on error and on kill."
+    (let ((buf (current-buffer)))
+      ;; turn-complete also covers cancel; failed turns emit error instead
+      (dolist (ev '(turn-complete error clean-up))
+        (agent-shell-subscribe-to
+         :shell-buffer buf :event ev
+         :on-event (lambda (_) (al/agent-shell--transcript-flush buf))))
+      (add-hook 'kill-buffer-hook #'al/agent-shell--transcript-flush nil t)))
+  (add-hook 'agent-shell-mode-hook #'al/agent-shell--transcript-setup)
 
   ;; fork: remember the parent shell and its last agent message
   (defvar-local al/agent-shell--last-message nil
