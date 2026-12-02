@@ -115,6 +115,7 @@
   (define-key al/meta-spc-map (kbd "a i") 'al/open-init)
 
   ;; shell
+  (require 's)
   (defun al/named-shell (name)
     (interactive "sName:")
     (shell (s-concat name)))
