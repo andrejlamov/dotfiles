@@ -450,7 +450,9 @@
   :ensure t
   :ensure-system-package
   ((claude-agent-acp . "npm install -g @agentclientprotocol/claude-agent-acp"))
-  :commands (al/agent-latest-show al/agent-shell-switch-tree)
+  ;; the package doesn't autoload the Claude starter, so declare it here
+  :commands (al/agent-latest-show al/agent-shell-switch-tree
+             agent-shell-anthropic-start-claude-code)
   :init
   (define-key al/meta-spc-map (kbd "a t") 'al/agent-shell-switch-tree)
   (define-key al/meta-spc-map (kbd "a n") 'agent-shell-anthropic-start-claude-code)
