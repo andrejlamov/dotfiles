@@ -98,6 +98,15 @@
   ;; ;; Run it now:
   ;; (my/apply-monochrome-bold-syntax)
 
+  ;; rename-buffer: prefill the minibuffer with the current name.
+  ;; The advice's interactive spec replaces the original one.
+  (defun al/rename-buffer-prefill (newname &optional unique)
+    (interactive
+     (list (read-string "Rename buffer (to new name): "
+                        (buffer-name) 'buffer-name-history)
+           current-prefix-arg)))
+  (advice-add 'rename-buffer :before #'al/rename-buffer-prefill)
+
   (global-set-key (kbd "M-q") 'fill-paragraph)
   (setq inhibit-startup-screen t)
   (setq initial-buffer-choice t)
