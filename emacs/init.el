@@ -532,6 +532,8 @@
   (aw-keys '(?a ?s ?d ?f ?g ?h ?j ?k ?l))
   :config
   (setq aw-display-mode-overlay nil)
+  ;; the agents side panel is entered with M-SPC a a instead
+  (add-to-list 'aw-ignored-buffers " *agents*")
   (ace-window-display-mode))
 
 (use-package corfu
@@ -670,7 +672,8 @@
   ;; the package doesn't autoload the Claude starter, so declare it here
   :commands (al/agent-latest-show al/agent-shell-switch-tree
              agent-shell-anthropic-start-claude-code al/acp-mux-sessions
-             al/agents-panel)
+             al/agents-panel al/agents-panel-select
+             al/agents-panel-quick-exit al/agents-panel-quick-jump)
   :init
   (define-key al/meta-spc-map (kbd "a m") 'al/acp-mux-sessions)
   (define-key al/meta-spc-map (kbd "a t") 'al/agent-shell-switch-tree)
@@ -679,6 +682,9 @@
   (define-key al/meta-spc-map (kbd "a r") 'agent-shell-restart)
   (define-key al/meta-spc-map (kbd "a f") 'agent-shell-fork)
   (define-key al/meta-spc-map (kbd "a p") 'al/agents-panel)
+  (define-key al/meta-spc-map (kbd "a a") 'al/agents-panel-select)
+  (define-key al/meta-spc-map (kbd "a :") 'al/agents-panel-quick-exit)
+  (define-key al/meta-spc-map (kbd "a \"") 'al/agents-panel-quick-jump)
   :config
   ;; TRAMP: agent runs on the remote host, so give it host-local paths,
   ;; and map the agent's plain paths back to the remote host
@@ -983,9 +989,26 @@
                             (get-buffer (plist-get info :parent)))))
       (and (buffer-live-p parent) (not (eq parent shell)) parent)))
 
-  (defun al/agent-shell--tree-candidates ()
-    "Return (LABEL . SHELL) pairs in tree order, most recent roots first."
-    (let* ((shells (agent-shell-buffers))
+  (defvar-local al/agent-shell--created nil
+    "When this shell was first seen, for a stable order in the agents panel.")
+
+  (defun al/agent-shell--created (shell)
+    "Return SHELL's creation time, recording now if not yet known."
+    (with-current-buffer shell
+      (or al/agent-shell--created
+          (setq al/agent-shell--created (float-time)))))
+  (add-hook 'agent-shell-mode-hook
+            (lambda () (al/agent-shell--created (current-buffer))))
+
+  (defun al/agent-shell--tree-candidates (&optional stable)
+    "Return (LABEL . SHELL) pairs in tree order, most recent roots first.
+With STABLE, roots are oldest first, so the order doesn't change on
+visiting a shell.  Each LABEL carries an `al/tree-cont' property: the
+prefix that continues the tree on a line below the label."
+    (let* ((shells (if stable
+                       (seq-sort-by #'al/agent-shell--created #'<
+                                    (agent-shell-buffers))
+                     (agent-shell-buffers)))
            (children (lambda (parent)
                        (seq-sort-by
                         (lambda (b) (float-time
@@ -998,14 +1021,16 @@
                                     shells))))
            result)
       (cl-labels ((walk (shell prefix depth lastp)
-                    (push (cons (concat (if (zerop depth) ""
-                                          (concat prefix (if lastp "└─ " "├─ ")))
-                                        (buffer-name shell))
-                                shell)
-                          result)
-                    (let ((kids (funcall children shell))
-                          (next (if (zerop depth) ""
-                                  (concat prefix (if lastp "   " "│  ")))))
+                    (let* ((kids (funcall children shell))
+                           (next (if (zerop depth) ""
+                                   (concat prefix (if lastp "   " "│  "))))
+                           (label (concat (if (zerop depth) ""
+                                            (concat prefix (if lastp "└─ " "├─ ")))
+                                          (buffer-name shell))))
+                      (put-text-property 0 1 'al/tree-cont
+                                         (concat next (if kids "│  " "   "))
+                                         label)
+                      (push (cons label shell) result)
                       (while kids
                         (walk (car kids) next (1+ depth) (null (cdr kids)))
                         (setq kids (cdr kids))))))
@@ -1052,42 +1077,151 @@
                        (complete-with-action action cands str pred)))
                    nil t))
            (shell (cdr (assoc label cands))))
-      (switch-to-buffer (or (when agent-shell-prefer-viewport-interaction
-                              (agent-shell-viewport--buffer
-                               :shell-buffer shell :existing-only t))
-                            shell))))
+      (al/agent-shell--visit shell)))
 
-  ;; agents panel: a side window listing running agent shells as a tree.
-  ;; It survives C-x 1 (no-delete-other-windows), C-x o skips it, and its
-  ;; buffer refuses to be killed, so killing buffers leaves it in place.
+  (defun al/agent-shell--visit (shell)
+    "Show SHELL, or its viewport if viewports are preferred, in this window."
+    (switch-to-buffer (or (when agent-shell-prefer-viewport-interaction
+                            (agent-shell-viewport--buffer
+                             :shell-buffer shell :existing-only t))
+                          shell)))
+
+  ;; agents panel: a side window listing running agent shells as a tree,
+  ;; each as two lines (name, then directory), in a stable order with the
+  ;; active shell underlined, and ● (working) or ○ (ready) in front.
+  ;; It survives C-x 1 (no-delete-other-windows), C-x o and ace-window
+  ;; skip it (M-SPC a a enters it), and its buffer refuses to be killed,
+  ;; so killing buffers leaves it in place.
   (defvar al/agents-panel-buffer " *agents*")
   (defvar al/agents-panel--timer nil)
 
-  (define-derived-mode al/agents-panel-mode tabulated-list-mode "Agents"
-    "Running agent shells, forks under their parent."
-    (setq tabulated-list-format [("Shell" 28 nil) ("Dir" 0 nil)]
-          mode-line-format nil)
-    (add-hook 'tabulated-list-revert-hook #'al/agents-panel--entries nil t)
-    (tabulated-list-init-header))
+  (defface al/agents-panel-active '((t :underline t))
+    "Face for the active shell in the agents panel.")
 
-  (defun al/agents-panel--entries ()
-    (setq tabulated-list-entries
-          (mapcar (lambda (cand)
-                    (list (cdr cand)
-                          (vector (car cand) (al/agent-shell--path (cdr cand)))))
-                  (al/agent-shell--tree-candidates))))
+  (defvar-keymap al/agents-panel-mode-map
+    "RET" #'al/agents-panel-visit
+    "<mouse-1>" #'al/agents-panel-visit
+    "n" #'al/agents-panel-next
+    "p" #'al/agents-panel-previous
+    "q" #'al/agents-panel-leave)
+
+  (define-derived-mode al/agents-panel-mode special-mode "Agents"
+    "Running agent shells, forks under their parent."
+    (setq truncate-lines t
+          left-margin-width 1         ; space between the border and the text
+          cursor-type 'bar
+          mode-line-format
+          '(:eval (let ((shells (agent-shell-buffers)))
+                    (format " Agents: %d active, %d working" (length shells)
+                            (seq-count (lambda (b) (with-current-buffer b
+                                                     (shell-maker-busy)))
+                                       shells))))))
+
+  (defun al/agents-panel--shell-of (buffer)
+    "Return the agent shell BUFFER shows: itself, or a viewport's shell."
+    (with-current-buffer buffer
+      (cond ((derived-mode-p 'agent-shell-mode) buffer)
+            ((derived-mode-p 'agent-shell-viewport-view-mode
+                             'agent-shell-viewport-edit-mode)
+             (agent-shell-viewport--shell-buffer buffer)))))
+
+  (defun al/agents-panel--main-window ()
+    "Return the most recently used window outside the panel."
+    (get-mru-window nil t nil t))
+
+  (defun al/agents-panel--render (width)
+    "Return the panel text for a window WIDTH columns wide."
+    (let ((active (when-let* ((win (al/agents-panel--main-window)))
+                    (al/agents-panel--shell-of (window-buffer win)))))
+      (mapconcat
+       (lambda (cand)
+         (let* ((label (car cand))
+                (shell (cdr cand))
+                (name (buffer-name shell))
+                (prefix (substring label 0 (- (length label) (length name))))
+                (cont (get-text-property 0 'al/tree-cont label))
+                (text
+                 (concat
+                  (if (with-current-buffer shell (shell-maker-busy))
+                      (propertize "● " 'face 'warning 'help-echo "Working")
+                    (propertize "○ " 'face 'success 'help-echo "Ready"))
+                  (propertize prefix 'face 'shadow)
+                  (propertize (truncate-string-to-width
+                               name (max 1 (- width (string-width prefix) 2)) nil nil "…")
+                              'face (if (eq shell active)
+                                        '(bold al/agents-panel-active)
+                                      'bold))
+                  "\n  "
+                  (propertize cont 'face 'shadow)
+                  (truncate-string-to-width
+                   (al/agent-shell--path shell)
+                   (max 1 (- width (string-width cont) 2)) nil nil "…")
+                  "\n")))
+           (propertize text 'al/shell shell 'mouse-face 'highlight)))
+       (al/agent-shell--tree-candidates t))))
 
   (defun al/agents-panel--refresh ()
-    "Redraw the panel if it is visible."
-    (when-let* ((buf (get-buffer al/agents-panel-buffer))
-                ((get-buffer-window buf t)))
-      (with-current-buffer buf
-        (al/agents-panel--entries)
-        (tabulated-list-print t t))))
+    "Redraw the panel if it is visible, keeping point on the same shell."
+    (with-demoted-errors "agents panel: %S"
+      (when-let* ((buf (get-buffer al/agents-panel-buffer))
+                  (win (get-buffer-window buf t)))
+        (with-current-buffer buf
+          (let ((text (al/agents-panel--render (1- (window-body-width win)))))
+            (unless (equal-including-properties text (buffer-string))
+              (let* ((inhibit-read-only t)
+                     (pt (window-point win))
+                     (shell (get-text-property pt 'al/shell))
+                     ;; 0 on an item's name line, 1 on its directory line
+                     (line (% (1- (line-number-at-pos pt)) 2))
+                     (start-shell (get-text-property (window-start win) 'al/shell)))
+                (erase-buffer)
+                (insert text)
+                (cl-flet ((find (s)
+                            (goto-char (point-min))
+                            (when-let* ((m (text-property-search-forward
+                                            'al/shell s #'eq)))
+                              (prop-match-beginning m))))
+                  (let ((start (or (and start-shell (find start-shell)) (point-min)))
+                        (new (or (and shell (find shell)) (point-min))))
+                    (goto-char new)
+                    (forward-line (if shell line 0))
+                    (set-window-point win (point))
+                    (set-window-start win start t)))))))))
+    (force-mode-line-update t))
 
   (defun al/agents-panel--keep ()
     (not (equal (buffer-name) al/agents-panel-buffer)))
   (add-hook 'kill-buffer-query-functions #'al/agents-panel--keep)
+
+  (defun al/agents-panel-next (n)
+    "Move to the next shell, or N shells forward.  Each shell is two lines."
+    (interactive "p")
+    (let* ((count (/ (count-lines (point-min) (point-max)) 2))
+           (item (+ (/ (1- (line-number-at-pos)) 2) n)))
+      (when (> count 0)
+        (goto-char (point-min))
+        (forward-line (* 2 (max 0 (min item (1- count))))))))
+
+  (defun al/agents-panel-previous (n)
+    "Move to the previous shell, or N shells back."
+    (interactive "p")
+    (al/agents-panel-next (- n)))
+
+  (defun al/agents-panel-leave ()
+    "Go back to the window used before entering the panel."
+    (interactive)
+    (when-let* ((win (al/agents-panel--main-window)))
+      (select-window win)))
+
+  (defun al/agents-panel-visit (&optional event)
+    "Show the shell at point (or clicked) in the main window."
+    (interactive (list last-nonmenu-event))
+    (when (mouse-event-p event) (posn-set-point (event-end event)))
+    (let ((shell (or (get-text-property (point) 'al/shell)
+                     (user-error "No shell here"))))
+      (al/agents-panel-leave)
+      (al/agent-shell--visit shell)
+      (al/agents-panel--refresh)))
 
   (defun al/agents-panel ()
     "Toggle the agents side panel."
@@ -1106,6 +1240,42 @@
         (unless al/agents-panel--timer
           (setq al/agents-panel--timer
                 (run-with-timer 2 2 #'al/agents-panel--refresh))))))
+
+  (defun al/agents-panel--quick (action)
+    "Pick a shell in the panel with avy labels and call ACTION at it.
+Shows the panel first if hidden.  ACTION runs with the panel selected."
+    (require 'avy)
+    (unless (get-buffer-window al/agents-panel-buffer)
+      (al/agents-panel))
+    (al/agents-panel--refresh)
+    (let* ((win (get-buffer-window al/agents-panel-buffer))
+           (cands (with-current-buffer al/agents-panel-buffer
+                    (save-excursion
+                      (goto-char (point-min))
+                      (cl-loop until (eobp)
+                               collect (cons (point) win)
+                               do (forward-line 2)))))
+           (avy-action (lambda (pt) (goto-char pt) (funcall action))))
+      (unless cands (user-error "No agent shells"))
+      (avy-process cands)))
+
+  (defun al/agents-panel-quick-exit ()
+    "Pick a shell from the panel with avy and visit it."
+    (interactive)
+    (al/agents-panel--quick #'al/agents-panel-visit))
+
+  (defun al/agents-panel-quick-jump ()
+    "Pick a shell from the panel with avy and move to it in the panel."
+    (interactive)
+    (al/agents-panel--quick #'ignore))
+
+  (defun al/agents-panel-select ()
+    "Enter the agents panel, showing it if hidden; from the panel, leave it."
+    (interactive)
+    (let ((win (get-buffer-window al/agents-panel-buffer)))
+      (cond ((and win (eq win (selected-window))) (al/agents-panel-leave))
+            (t (unless win (al/agents-panel))
+               (select-window (get-buffer-window al/agents-panel-buffer))))))
 
   ;; header: after the project name, show the path and fork info
   (defun al/agent-shell--header-extend (orig state &rest args)
