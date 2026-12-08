@@ -789,7 +789,8 @@
                              (or .cwd "")
                              (or .title "")))))
            (json-parse-string (al/acp-mux--call al/acp-mux--remote "list" "--json")
-                              :object-type 'alist :array-type 'list))))
+                              :object-type 'alist :array-type 'list
+                              :null-object nil))))
 
   (define-derived-mode al/acp-mux-mode tabulated-list-mode "acp-mux"
     "Live acp-mux sessions on a host."
