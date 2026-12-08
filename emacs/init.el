@@ -1104,15 +1104,18 @@ prefix that continues the tree on a line below the label."
   ;; agents panel: a side window listing running agent shells as a tree,
   ;; each as two lines (name, then directory), in a stable order with the
   ;; active shell underlined, and ● (working) or ○ (ready) in front.
-  ;; Below them, local acp-mux sessions no shell shows (◌), RET attaches.
+  ;; Below them, acp-mux sessions no shell shows (◌), here and on hosts
+  ;; TRAMP is connected to; RET attaches.
   ;; It survives C-x 1 (no-delete-other-windows), C-x o and ace-window
   ;; skip it (M-SPC a a enters it), and its buffer refuses to be killed,
   ;; so killing buffers leaves it in place.
   (defvar al/agents-panel-buffer " *agents*")
   (defvar al/agents-panel--timer nil)
   (defvar al/agents-panel--mux-sessions nil
-    "Sessions from the last local `acp-mux list', as alists.")
-  (defvar al/agents-panel--mux-process nil)
+    "Alist of (REMOTE . SESSIONS) from the last `acp-mux list' on each host.
+REMOTE is a TRAMP prefix, nil for this machine; SESSIONS are alists.")
+  (defvar al/agents-panel--mux-processes nil
+    "Alist of (REMOTE . PROCESS) for each host's latest `acp-mux list'.")
 
   (defface al/agents-panel-active '((t :underline t))
     "Face for the active shell in the agents panel.")
@@ -1153,42 +1156,65 @@ prefix that continues the tree on a line below the label."
     "Return the most recently used window outside the panel."
     (get-mru-window nil t nil t))
 
+  (defun al/agents-panel--mux-hosts ()
+    "Nil for this machine, then TRAMP prefixes of hosts open buffers are connected to."
+    (cons nil (delete-dups
+               (delq nil (mapcar (lambda (b)
+                                   (file-remote-p (buffer-local-value 'default-directory b)
+                                                  nil t))
+                                 (buffer-list))))))
+
+  (defun al/agents-panel--list-mux-sessions (remote)
+    "Start `acp-mux list' on REMOTE, storing its sessions and redrawing when done."
+    (let ((default-directory (or remote "~/"))
+          (out (generate-new-buffer " *acp-mux list*" t)))
+      (make-process
+       :name "acp-mux list"
+       :buffer out
+       :command (list "sh" "-c" (concat (shell-quote-argument (al/acp-mux--program remote))
+                                        " list --json 2>/dev/null"))
+       :connection-type 'pipe
+       :noquery t
+       :file-handler t
+       :sentinel
+       (lambda (proc _event)
+         (unless (process-live-p proc)
+           (when (zerop (process-exit-status proc))
+             (with-demoted-errors "acp-mux list: %S"
+               (setf (alist-get remote al/agents-panel--mux-sessions nil nil #'equal)
+                     (with-current-buffer out
+                       (json-parse-string (buffer-string)
+                                          :object-type 'alist
+                                          :array-type 'list
+                                          :null-object nil)))))
+           (kill-buffer out)
+           (al/agents-panel--refresh))))))
+
   (defun al/agents-panel--fetch-mux-sessions ()
-    "Ask the local acp-mux daemon for its sessions, then redraw the panel."
-    (unless (process-live-p al/agents-panel--mux-process)
-      (let ((default-directory "~/")
-            (out (generate-new-buffer " *acp-mux list*" t)))
-        (setq al/agents-panel--mux-process
-              (make-process
-               :name "acp-mux list"
-               :buffer out
-               :command (list (al/acp-mux--program nil) "list" "--json")
-               :connection-type 'pipe
-               :noquery t
-               :stderr (null-device)
-               :sentinel
-               (lambda (proc _event)
-                 (unless (process-live-p proc)
-                   (when (zerop (process-exit-status proc))
-                     (with-demoted-errors "acp-mux list: %S"
-                       (setq al/agents-panel--mux-sessions
-                             (with-current-buffer out
-                               (json-parse-string (buffer-string)
-                                                  :object-type 'alist
-                                                  :array-type 'list
-                                                  :null-object nil)))))
-                   (kill-buffer out)
-                   (al/agents-panel--refresh))))))))
+    "Ask acp-mux here and on connected TRAMP hosts for their sessions."
+    (let ((hosts (al/agents-panel--mux-hosts)))
+      (setq al/agents-panel--mux-sessions
+            (seq-filter (lambda (entry) (member (car entry) hosts))
+                        al/agents-panel--mux-sessions))
+      (dolist (remote hosts)
+        (unless (process-live-p (alist-get remote al/agents-panel--mux-processes
+                                           nil nil #'equal))
+          (setf (alist-get remote al/agents-panel--mux-processes nil nil #'equal)
+                (al/agents-panel--list-mux-sessions remote))))))
 
   (defun al/agents-panel--detached-sessions ()
-    "Local acp-mux sessions that no agent shell here shows, by session id."
+    "acp-mux sessions that no agent shell here shows, each with its `remote'."
     (let ((shown (mapcar (lambda (b)
                            (map-nested-elt (buffer-local-value 'agent-shell--state b)
                                            '(:session :id)))
                          (agent-shell-buffers))))
       (sort (seq-remove (lambda (s) (member (alist-get 'sessionId s) shown))
-                        al/agents-panel--mux-sessions)
-            :key (lambda (s) (alist-get 'sessionId s)))))
+                        (mapcan (lambda (entry)
+                                  (mapcar (lambda (s) (cons (cons 'remote (car entry)) s))
+                                          (cdr entry)))
+                                al/agents-panel--mux-sessions))
+            :key (lambda (s) (list (or (alist-get 'remote s) "")
+                                   (alist-get 'sessionId s))))))
 
   (defun al/agent-shell--ended-p (shell)
     "Non-nil when SHELL's agent process has exited, e.g. its acp-mux session was killed."
@@ -1227,7 +1253,10 @@ prefix that continues the tree on a line below the label."
   (defun al/agents-panel--session-item (session width)
     "Two-line panel text for SESSION, a detached acp-mux session."
     (let-alist session
-      (let ((details (concat (abbreviate-file-name (directory-file-name (or .cwd "")))
+      (let ((details (concat (if .remote
+                                 (concat (file-remote-p .remote 'host) ":"
+                                         (directory-file-name (or .cwd "")))
+                               (abbreviate-file-name (directory-file-name (or .cwd ""))))
                              (if (equal .state "idle")
                                  (format " · idle %s" (al/acp-mux--duration .idleSeconds))
                                " · working")
@@ -1361,7 +1390,7 @@ On a detached session, attach a new shell to it."
           (session (get-text-property (point) 'al/session)))
       (al/agents-panel-leave)
       (if session
-          (al/acp-mux--attach nil item (alist-get 'cwd session))
+          (al/acp-mux--attach (alist-get 'remote session) item (alist-get 'cwd session))
         (al/agent-shell--visit item))
       (al/agents-panel--refresh)))
 
@@ -1372,7 +1401,7 @@ On a detached session, attach a new shell to it."
                        (user-error "Not on a detached session"))))
       (let-alist session
         (when (yes-or-no-p (format "Kill session %s? " (or .title .sessionId)))
-          (message "%s" (string-trim (al/acp-mux--call nil "kill" .sessionId)))
+          (message "%s" (string-trim (al/acp-mux--call .remote "kill" .sessionId)))
           (al/agents-panel--fetch-mux-sessions)))))
 
   (defun al/agents-panel ()
