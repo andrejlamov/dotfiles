@@ -669,7 +669,8 @@
   ((claude-agent-acp . "npm install -g @agentclientprotocol/claude-agent-acp"))
   ;; the package doesn't autoload the Claude starter, so declare it here
   :commands (al/agent-latest-show al/agent-shell-switch-tree
-             agent-shell-anthropic-start-claude-code al/acp-mux-sessions)
+             agent-shell-anthropic-start-claude-code al/acp-mux-sessions
+             al/agents-panel)
   :init
   (define-key al/meta-spc-map (kbd "a m") 'al/acp-mux-sessions)
   (define-key al/meta-spc-map (kbd "a t") 'al/agent-shell-switch-tree)
@@ -677,6 +678,7 @@
   (define-key al/meta-spc-map (kbd "a l") 'al/agent-latest-show)
   (define-key al/meta-spc-map (kbd "a r") 'agent-shell-restart)
   (define-key al/meta-spc-map (kbd "a f") 'agent-shell-fork)
+  (define-key al/meta-spc-map (kbd "a p") 'al/agents-panel)
   :config
   ;; TRAMP: agent runs on the remote host, so give it host-local paths,
   ;; and map the agent's plain paths back to the remote host
@@ -1001,6 +1003,56 @@
                               (agent-shell-viewport--buffer
                                :shell-buffer shell :existing-only t))
                             shell))))
+
+  ;; agents panel: a side window listing running agent shells as a tree.
+  ;; It survives C-x 1 (no-delete-other-windows), C-x o skips it, and its
+  ;; buffer refuses to be killed, so killing buffers leaves it in place.
+  (defvar al/agents-panel-buffer " *agents*")
+  (defvar al/agents-panel--timer nil)
+
+  (define-derived-mode al/agents-panel-mode tabulated-list-mode "Agents"
+    "Running agent shells, forks under their parent."
+    (setq tabulated-list-format [("Shell" 28 nil) ("Dir" 0 nil)]
+          mode-line-format nil)
+    (add-hook 'tabulated-list-revert-hook #'al/agents-panel--entries nil t)
+    (tabulated-list-init-header))
+
+  (defun al/agents-panel--entries ()
+    (setq tabulated-list-entries
+          (mapcar (lambda (cand)
+                    (list (cdr cand)
+                          (vector (car cand) (al/agent-shell--path (cdr cand)))))
+                  (al/agent-shell--tree-candidates))))
+
+  (defun al/agents-panel--refresh ()
+    "Redraw the panel if it is visible."
+    (when-let* ((buf (get-buffer al/agents-panel-buffer))
+                ((get-buffer-window buf t)))
+      (with-current-buffer buf
+        (al/agents-panel--entries)
+        (tabulated-list-print t t))))
+
+  (defun al/agents-panel--keep ()
+    (not (equal (buffer-name) al/agents-panel-buffer)))
+  (add-hook 'kill-buffer-query-functions #'al/agents-panel--keep)
+
+  (defun al/agents-panel ()
+    "Toggle the agents side panel."
+    (interactive)
+    (let ((buf (get-buffer-create al/agents-panel-buffer)))
+      (if-let* ((win (get-buffer-window buf)))
+          (delete-window win)
+        (with-current-buffer buf
+          (unless (derived-mode-p 'al/agents-panel-mode)
+            (al/agents-panel-mode)))
+        (display-buffer-in-side-window
+         buf '((side . right) (slot . 0) (window-width . 50) (dedicated . t)
+               (window-parameters (no-delete-other-windows . t)
+                                  (no-other-window . t))))
+        (al/agents-panel--refresh)
+        (unless al/agents-panel--timer
+          (setq al/agents-panel--timer
+                (run-with-timer 2 2 #'al/agents-panel--refresh))))))
 
   ;; header: after the project name, show the path and fork info
   (defun al/agent-shell--header-extend (orig state &rest args)
