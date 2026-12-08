@@ -1,3 +1,4 @@
+;; -*- lexical-binding: t; -*-
 ;; gc: no collections during startup; init.el lowers it afterwards
 (setq gc-cons-threshold most-positive-fixnum)
 

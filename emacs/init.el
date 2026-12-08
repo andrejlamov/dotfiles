@@ -257,6 +257,14 @@
   (keymap-set vertico-map "C-;" #'vertico-quick-exit)
   (keymap-set vertico-map "C-:" #'vertico-quick-insert))
 
+;; Reopen the last minibuffer session (e.g. a closed `consult-buffer')
+;; with its input and selection. C-u M-R picks from earlier sessions.
+(use-package vertico-repeat
+  :ensure nil
+  :after vertico
+  :hook (minibuffer-setup . vertico-repeat-save)
+  :bind ("M-R" . vertico-repeat))
+
 (use-package marginalia
   :init
   (marginalia-mode)
@@ -343,7 +351,12 @@
    ("C-h B" . embark-bindings))
   :custom
   ;; After a prefix key, C-h lists its bindings via completion.
-  (prefix-help-command #'embark-prefix-help-command))
+  (prefix-help-command #'embark-prefix-help-command)
+  :config
+  ;; Kill buffers and windows without asking.
+  (dolist (cmd '(kill-buffer embark-kill-buffer-and-window))
+    (setf (alist-get cmd embark-pre-action-hooks)
+          (remq 'embark--confirm (alist-get cmd embark-pre-action-hooks)))))
 
 ;; Buffer switching with live preview. In `consult-buffer', type a
 ;; narrowing key then SPC to filter: b buffers, f recent files,
@@ -424,7 +437,9 @@
 ;; Persist history over Emacs restarts. Vertico sorts by history position.
 (use-package savehist
   :init
-  (savehist-mode))
+  (savehist-mode)
+  :config
+  (add-to-list 'savehist-additional-variables 'vertico-repeat-history))
 
 (use-package orderless
   :custom
