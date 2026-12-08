@@ -669,8 +669,9 @@
   ((claude-agent-acp . "npm install -g @agentclientprotocol/claude-agent-acp"))
   ;; the package doesn't autoload the Claude starter, so declare it here
   :commands (al/agent-latest-show al/agent-shell-switch-tree
-             agent-shell-anthropic-start-claude-code)
+             agent-shell-anthropic-start-claude-code al/acp-mux-sessions)
   :init
+  (define-key al/meta-spc-map (kbd "a m") 'al/acp-mux-sessions)
   (define-key al/meta-spc-map (kbd "a t") 'al/agent-shell-switch-tree)
   (define-key al/meta-spc-map (kbd "a n") 'agent-shell-anthropic-start-claude-code)
   (define-key al/meta-spc-map (kbd "a l") 'al/agent-latest-show)
@@ -708,6 +709,131 @@
       (apply orig args)))
   (advice-add 'agent-shell-anthropic-make-claude-client
               :around #'al/agent-shell-claude-chrome)
+
+  ;; TRAMP: run remote Claude through acp-mux (bin/acp-mux), a daemon on
+  ;; the host that keeps the agent running when the connection drops.
+  ;; Reload the shell (or resume the session) to reattach; several shells,
+  ;; from any machine, can attach to one session. Sessions run until
+  ;; killed from `al/acp-mux-sessions' or `acp-mux kill' on the host.
+  (defvar al/agent-shell-use-mux t
+    "Non-nil to run remote Claude shells through acp-mux.")
+
+  (defun al/acp-mux-install (remote)
+    "Copy bin/acp-mux to ~/.local/bin on REMOTE (a TRAMP prefix)."
+    (interactive (list (al/acp-mux--read-remote)))
+    (let ((target (concat remote "~/.local/bin/acp-mux")))
+      (make-directory (file-name-directory target) t)
+      (copy-file (expand-file-name "bin/acp-mux"
+                                   (file-name-directory user-init-file))
+                 target t)
+      (set-file-modes target #o755)
+      (message "Installed acp-mux on %s" remote)))
+
+  (defun al/agent-shell-claude-mux (orig &rest args)
+    "Start remote Claude shells through acp-mux, installing it if missing."
+    (let ((remote (file-remote-p (buffer-local-value
+                                  'default-directory (plist-get args :buffer)))))
+      (if (not (and remote al/agent-shell-use-mux))
+          (apply orig args)
+        (unless (let ((default-directory remote)) (executable-find "acp-mux" t))
+          (al/acp-mux-install remote))
+        (let ((agent-shell-anthropic-claude-acp-command '("acp-mux" "attach")))
+          (apply orig args)))))
+  (advice-add 'agent-shell-anthropic-make-claude-client
+              :around #'al/agent-shell-claude-mux)
+
+  (defun al/acp-mux--read-remote ()
+    "The current buffer's TRAMP prefix, else one picked from open buffers."
+    (or (file-remote-p default-directory)
+        (completing-read
+         "Host: "
+         (delete-dups
+          (delq nil (mapcar (lambda (b) (file-remote-p
+                                         (buffer-local-value 'default-directory b)))
+                            (buffer-list)))))))
+
+  ;; acp-mux session list: g refresh, RET open, k kill (history stays on
+  ;; disk, so a killed session can still be resumed)
+  (defvar-local al/acp-mux--remote nil
+    "TRAMP prefix of the host this session list shows.")
+
+  (defun al/acp-mux--call (remote &rest args)
+    "Run acp-mux with ARGS on REMOTE and return its output."
+    (let ((default-directory remote))
+      (with-temp-buffer
+        (unless (zerop (apply #'process-file "acp-mux" nil t nil args))
+          (error "acp-mux %s failed: %s" (car args) (string-trim (buffer-string))))
+        (buffer-string))))
+
+  (defun al/acp-mux--duration (s)
+    "S seconds as 45s, 12m, 3h05m or 2d04h."
+    (cond ((< s 60) (format "%ds" s))
+          ((< s 3600) (format "%dm" (/ s 60)))
+          ((< s 86400) (format "%dh%02dm" (/ s 3600) (/ (% s 3600) 60)))
+          (t (format "%dd%02dh" (/ s 86400) (/ (% s 86400) 3600)))))
+
+  (defun al/acp-mux--refresh ()
+    (setq tabulated-list-entries
+          (mapcar
+           (lambda (s)
+             (let-alist s
+               (list .sessionId
+                     (vector (substring .sessionId 0 (min 8 (length .sessionId)))
+                             .state
+                             (if (equal .state "idle")
+                                 (al/acp-mux--duration .idleSeconds)
+                               "-")
+                             (number-to-string .clients)
+                             (or .cwd "")
+                             (or .title "")))))
+           (json-parse-string (al/acp-mux--call al/acp-mux--remote "list" "--json")
+                              :object-type 'alist :array-type 'list))))
+
+  (define-derived-mode al/acp-mux-mode tabulated-list-mode "acp-mux"
+    "Live acp-mux sessions on a host."
+    (setq tabulated-list-format [("Session" 9 t) ("State" 8 t) ("Idle" 14 nil)
+                                 ("Clients" 8 t) ("Dir" 30 t) ("Title" 0 nil)])
+    (add-hook 'tabulated-list-revert-hook #'al/acp-mux--refresh nil t)
+    (tabulated-list-init-header))
+  (keymap-set al/acp-mux-mode-map "RET" #'al/acp-mux-open)
+  (keymap-set al/acp-mux-mode-map "k" #'al/acp-mux-kill)
+
+  (defun al/acp-mux-sessions (remote)
+    "List acp-mux sessions on REMOTE, with how long each has been idle."
+    (interactive (list (al/acp-mux--read-remote)))
+    (with-current-buffer (get-buffer-create (format "*acp-mux %s*" remote))
+      (al/acp-mux-mode)
+      (setq al/acp-mux--remote remote
+            default-directory remote)
+      (al/acp-mux--refresh)
+      (tabulated-list-print)
+      (pop-to-buffer (current-buffer))))
+
+  (defun al/acp-mux-kill ()
+    "Kill the session at point."
+    (interactive nil al/acp-mux-mode)
+    (let ((id (or (tabulated-list-get-id) (user-error "No session here"))))
+      (message "%s" (string-trim (al/acp-mux--call al/acp-mux--remote "kill" id)))
+      (revert-buffer)))
+
+  (defun al/acp-mux-open ()
+    "Show the session at point, attaching a new shell if none shows it."
+    (interactive nil al/acp-mux-mode)
+    (let* ((id (or (tabulated-list-get-id) (user-error "No session here")))
+           (dir (aref (tabulated-list-get-entry) 4))
+           (shell (seq-find (lambda (b)
+                              (equal (map-nested-elt
+                                      (buffer-local-value 'agent-shell--state b)
+                                      '(:session :id))
+                                     id))
+                            (agent-shell-buffers))))
+      (if shell
+          (agent-shell--display-buffer shell)
+        (let ((default-directory (concat al/acp-mux--remote
+                                         (file-name-as-directory dir))))
+          (agent-shell--start :config (agent-shell-anthropic-make-claude-code-config)
+                              :session-id id
+                              :new-session t)))))
 
   ;; TRAMP: buffer transcript appends for remote shells, write once per turn
   (defvar-local al/agent-shell--transcript-pending nil
