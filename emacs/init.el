@@ -991,12 +991,11 @@ Nil stands for this machine, offered as \"local\"."
            (with-current-buffer buf
              (setq al/agent-shell--rename-pending nil))
            (when (string-match "\\`\\s-*/rename\\_>\\s-*\\(.*\\)" prompt)
-             (with-current-buffer buf
-               (setq al/agent-shell--rename-pending t)
-               ;; an explicit name may equal the current title, in which
-               ;; case no title change follows
-               (unless (string-empty-p (match-string 1 prompt))
-                 (al/agent-shell--apply-name (match-string 1 prompt))))))))
+             (let ((name (match-string 1 prompt)))
+               (with-current-buffer buf
+                 (if (string-empty-p name)
+                     (setq al/agent-shell--rename-pending t)
+                   (al/agent-shell--apply-name name))))))))
       (agent-shell-subscribe-to
        :shell-buffer buf :event 'session-title-changed
        :on-event
@@ -1191,6 +1190,12 @@ prefix that continues the tree on a line below the label."
                         al/agents-panel--mux-sessions)
             :key (lambda (s) (alist-get 'sessionId s)))))
 
+  (defun al/agent-shell--ended-p (shell)
+    "Non-nil when SHELL's agent process has exited, e.g. its acp-mux session was killed."
+    (when-let* ((client (map-elt (buffer-local-value 'agent-shell--state shell) :client))
+                (process (map-elt client :process)))
+      (not (process-live-p process))))
+
   (defun al/agents-panel--shell-item (cand width active)
     "Two-line panel text for CAND, a (LABEL . SHELL) tree candidate."
     (let* ((label (car cand))
@@ -1200,9 +1205,11 @@ prefix that continues the tree on a line below the label."
            (cont (get-text-property 0 'al/tree-cont label)))
       (propertize
        (concat
-        (if (with-current-buffer shell (shell-maker-busy))
-            (propertize "● " 'face 'warning 'help-echo "Working")
-          (propertize "○ " 'face 'success 'help-echo "Ready"))
+        (cond ((al/agent-shell--ended-p shell)
+               (propertize "● " 'face 'error 'help-echo "Session ended"))
+              ((with-current-buffer shell (shell-maker-busy))
+               (propertize "● " 'face 'warning 'help-echo "Working"))
+              (t (propertize "○ " 'face 'success 'help-echo "Ready")))
         (propertize prefix 'face 'shadow)
         (propertize (truncate-string-to-width
                      name (max 1 (- width (string-width prefix) 2)) nil nil "…")
