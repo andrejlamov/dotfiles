@@ -908,6 +908,58 @@
       (setq al/agent-shell-fork-info al/agent-shell--forking)))
   (add-hook 'agent-shell-mode-hook #'al/agent-shell--fork-adopt)
 
+  ;; /rename: put the session name in the buffer name.  The agent reports
+  ;; AI-generated titles the same way, so only a title that follows a
+  ;; /rename is used.
+  (defvar-local al/agent-shell--base-name nil
+    "Buffer name before any /rename, without a <N> suffix.")
+  (defvar-local al/agent-shell--rename-pending nil
+    "Non-nil from a /rename until the agent reports the new title.")
+
+  (defun al/agent-shell--apply-name (title)
+    "Rename the current shell, and its viewport, to include TITLE."
+    (let* ((title (string-trim (replace-regexp-in-string "[ \t\n]+" " " title)))
+           (old (buffer-name))
+           (viewport (get-buffer (concat old agent-shell-viewport--suffix))))
+      (unless (string-empty-p title)
+        (unless al/agent-shell--base-name
+          (setq al/agent-shell--base-name
+                (replace-regexp-in-string "<[0-9]+>\\'" "" old)))
+        (let ((new (rename-buffer (format "%s: %s" al/agent-shell--base-name title) t)))
+          (when viewport
+            (with-current-buffer viewport
+              (rename-buffer (concat new agent-shell-viewport--suffix) t)))))))
+
+  (defun al/agent-shell--rename-setup ()
+    (let ((buf (current-buffer)))
+      (agent-shell-subscribe-to
+       :shell-buffer buf :event 'input-submitted
+       :on-event
+       (lambda (event)
+         (let ((prompt (or (map-nested-elt event '(:data :prompt)) "")))
+           ;; any other prompt clears a pending /rename, e.g. one that
+           ;; failed with "no conversation yet", so a later AI-generated
+           ;; title isn't taken for it
+           (with-current-buffer buf
+             (setq al/agent-shell--rename-pending nil))
+           (when (string-match "\\`\\s-*/rename\\_>\\s-*\\(.*\\)" prompt)
+             (with-current-buffer buf
+               (setq al/agent-shell--rename-pending t)
+               ;; an explicit name may equal the current title, in which
+               ;; case no title change follows
+               (unless (string-empty-p (match-string 1 prompt))
+                 (al/agent-shell--apply-name (match-string 1 prompt))))))))
+      (agent-shell-subscribe-to
+       :shell-buffer buf :event 'session-title-changed
+       :on-event
+       (lambda (event)
+         (with-current-buffer buf
+           (when al/agent-shell--rename-pending
+             (setq al/agent-shell--rename-pending nil)
+             (al/agent-shell--apply-name
+              (map-nested-elt event '(:data :title)))))))))
+  (add-hook 'agent-shell-mode-hook #'al/agent-shell--rename-setup)
+
   (defun al/agent-shell--fork-summary (info)
     (let ((msg (string-trim
                 (replace-regexp-in-string "[ \t\n]+" " "
