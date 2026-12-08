@@ -1,6 +1,7 @@
 ;;; -*- lexical-binding: t -*-
-(require 'package-x)
-(add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t)
+;; package.el isn't loaded at startup with package-quickstart
+(with-eval-after-load 'package
+  (add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t))
 
 (add-to-list 'load-path (expand-file-name "../lisp"))
 
@@ -159,6 +160,22 @@
 
 
 
+
+  ;; redisplay speed
+  (setq redisplay-skip-fontification-on-input t
+        fast-but-imprecise-scrolling t
+        inhibit-compacting-font-caches t ; emoji font
+        auto-window-vscroll nil)
+  (setq-default bidi-paragraph-direction 'left-to-right
+                bidi-inhibit-bpa t)
+
+  ;; gc: high during startup (early-init.el), moderate afterwards
+  (add-hook 'emacs-startup-hook
+            (lambda () (setq gc-cons-threshold (* 32 1024 1024))))
+
+  ;; process output (eglot, agent-shell, vterm, shells): read bigger chunks
+  (setq read-process-output-max (* 1024 1024)
+        process-adaptive-read-buffering nil)
 
   ;; just stop
   (setq make-backup-files nil)
@@ -440,7 +457,9 @@
 (use-package whitespace
   :init (add-hook 'prog-mode-hook 'whitespace-mode)
   :config
-  (setq whitespace-style '(face tabs spaces trailing space-before-tab newline indentation empty space-after-tab space-mark tab-mark missing-newline-at-eof)))
+  ;; speed: only flag problems; marking every space and newline makes
+  ;; each redisplay fontify the whole visible text
+  (setq whitespace-style '(face trailing tabs tab-mark space-before-tab missing-newline-at-eof)))
 
 (use-package gptel
   :ensure t
@@ -481,7 +500,9 @@
 (use-package eglot
   :ensure t
   :config
-  (setq eglot-ignored-server-capabilities '(:semanticTokensProvider)))
+  (setq eglot-ignored-server-capabilities '(:semanticTokensProvider))
+  ;; speed: don't log every JSON-RPC message
+  (setq eglot-events-buffer-config '(:size 0)))
 
 (use-package vterm
   :config
