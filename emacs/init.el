@@ -676,7 +676,6 @@
              al/agents-panel-quick-exit al/agents-panel-quick-jump)
   :init
   (define-key al/meta-spc-map (kbd "a m") 'al/acp-mux-sessions)
-  (define-key al/meta-spc-map (kbd "a t") 'al/agent-shell-switch-tree)
   (define-key al/meta-spc-map (kbd "a n") 'agent-shell-anthropic-start-claude-code)
   (define-key al/meta-spc-map (kbd "a l") 'al/agent-latest-show)
   (define-key al/meta-spc-map (kbd "a r") 'agent-shell-restart)
@@ -718,17 +717,24 @@
   (advice-add 'agent-shell-anthropic-make-claude-client
               :around #'al/agent-shell-claude-chrome)
 
-  ;; TRAMP: run remote Claude through acp-mux (bin/acp-mux), a daemon on
-  ;; the host that keeps the agent running when the connection drops.
+  ;; Run Claude through acp-mux (bin/acp-mux), a daemon on the agent's
+  ;; host that keeps it running when Emacs or the connection goes away.
   ;; Reload the shell (or resume the session) to reattach; several shells,
   ;; from any machine, can attach to one session. Sessions run until
   ;; killed from `al/acp-mux-sessions' or `acp-mux kill' on the host.
   (defvar al/agent-shell-use-mux t
-    "Non-nil to run remote Claude shells through acp-mux.")
+    "Non-nil to run Claude shells through acp-mux.")
+
+  (defun al/acp-mux--program (remote)
+    "The acp-mux command on REMOTE, or the repo's copy when REMOTE is nil."
+    (if remote
+        "acp-mux"
+      (expand-file-name "bin/acp-mux" (file-name-directory user-init-file))))
 
   (defun al/acp-mux-install (remote)
     "Copy bin/acp-mux to ~/.local/bin on REMOTE (a TRAMP prefix)."
-    (interactive (list (al/acp-mux--read-remote)))
+    (interactive (list (or (al/acp-mux--read-remote)
+                           (user-error "Local shells run the repo's acp-mux"))))
     (let ((target (concat remote "~/.local/bin/acp-mux")))
       (make-directory (file-name-directory target) t)
       (copy-file (expand-file-name "bin/acp-mux"
@@ -738,38 +744,46 @@
       (message "Installed acp-mux on %s" remote)))
 
   (defun al/agent-shell-claude-mux (orig &rest args)
-    "Start remote Claude shells through acp-mux, installing it if missing."
+    "Start Claude shells through acp-mux, installing it on remotes if missing."
     (let ((remote (file-remote-p (buffer-local-value
                                   'default-directory (plist-get args :buffer)))))
-      (if (not (and remote al/agent-shell-use-mux))
+      (if (not al/agent-shell-use-mux)
           (apply orig args)
-        (unless (let ((default-directory remote)) (executable-find "acp-mux" t))
+        (when (and remote
+                   (not (let ((default-directory remote))
+                          (executable-find "acp-mux" t))))
           (al/acp-mux-install remote))
-        (let ((agent-shell-anthropic-claude-acp-command '("acp-mux" "attach")))
+        (let ((agent-shell-anthropic-claude-acp-command
+               (list (al/acp-mux--program remote) "attach")))
           (apply orig args)))))
   (advice-add 'agent-shell-anthropic-make-claude-client
               :around #'al/agent-shell-claude-mux)
 
   (defun al/acp-mux--read-remote ()
-    "The current buffer's TRAMP prefix, else one picked from open buffers."
+    "The current buffer's TRAMP prefix, else one picked from open buffers.
+Nil stands for this machine, offered as \"local\"."
     (or (file-remote-p default-directory)
-        (completing-read
-         "Host: "
-         (delete-dups
-          (delq nil (mapcar (lambda (b) (file-remote-p
-                                         (buffer-local-value 'default-directory b)))
-                            (buffer-list)))))))
+        (let ((hosts (delete-dups
+                      (delq nil (mapcar (lambda (b)
+                                          (file-remote-p
+                                           (buffer-local-value 'default-directory b)))
+                                        (buffer-list))))))
+          (when hosts
+            (let ((host (completing-read "Host: " (cons "local" hosts)
+                                         nil t nil nil "local")))
+              (unless (equal host "local") host))))))
 
   ;; acp-mux session list: g refresh, RET open, k kill (history stays on
   ;; disk, so a killed session can still be resumed)
   (defvar-local al/acp-mux--remote nil
-    "TRAMP prefix of the host this session list shows.")
+    "TRAMP prefix of the host this session list shows, nil for this machine.")
 
   (defun al/acp-mux--call (remote &rest args)
-    "Run acp-mux with ARGS on REMOTE and return its output."
-    (let ((default-directory remote))
+    "Run acp-mux with ARGS on REMOTE (nil for this machine), return its output."
+    (let ((default-directory (or remote "~/")))
       (with-temp-buffer
-        (unless (zerop (apply #'process-file "acp-mux" nil t nil args))
+        (unless (zerop (apply #'process-file (al/acp-mux--program remote)
+                              nil t nil args))
           (error "acp-mux %s failed: %s" (car args) (string-trim (buffer-string))))
         (buffer-string))))
 
@@ -779,6 +793,11 @@
           ((< s 3600) (format "%dm" (/ s 60)))
           ((< s 86400) (format "%dh%02dm" (/ s 3600) (/ (% s 3600) 60)))
           (t (format "%dd%02dh" (/ s 86400) (/ (% s 86400) 3600)))))
+
+  (defun al/acp-mux--sessions (remote)
+    "Live sessions on REMOTE (nil for this machine), as alists."
+    (json-parse-string (al/acp-mux--call remote "list" "--json")
+                       :object-type 'alist :array-type 'list :null-object nil))
 
   (defun al/acp-mux--refresh ()
     (setq tabulated-list-entries
@@ -794,9 +813,7 @@
                              (number-to-string .clients)
                              (or .cwd "")
                              (or .title "")))))
-           (json-parse-string (al/acp-mux--call al/acp-mux--remote "list" "--json")
-                              :object-type 'alist :array-type 'list
-                              :null-object nil))))
+           (al/acp-mux--sessions al/acp-mux--remote))))
 
   (define-derived-mode al/acp-mux-mode tabulated-list-mode "acp-mux"
     "Live acp-mux sessions on a host."
@@ -810,10 +827,11 @@
   (defun al/acp-mux-sessions (remote)
     "List acp-mux sessions on REMOTE, with how long each has been idle."
     (interactive (list (al/acp-mux--read-remote)))
-    (with-current-buffer (get-buffer-create (format "*acp-mux %s*" remote))
+    (with-current-buffer (get-buffer-create
+                          (format "*acp-mux %s*" (or remote "local")))
       (al/acp-mux-mode)
       (setq al/acp-mux--remote remote
-            default-directory remote)
+            default-directory (or remote "~/"))
       (al/acp-mux--refresh)
       (tabulated-list-print)
       (pop-to-buffer (current-buffer))))
@@ -838,11 +856,35 @@
                             (agent-shell-buffers))))
       (if shell
           (agent-shell--display-buffer shell)
-        (let ((default-directory (concat al/acp-mux--remote
-                                         (file-name-as-directory dir))))
-          (agent-shell--start :config (agent-shell-anthropic-make-claude-code-config)
-                              :session-id id
-                              :new-session t)))))
+        (al/acp-mux--attach al/acp-mux--remote id dir))))
+
+  (defun al/acp-mux--attach (remote id dir)
+    "Start a shell in DIR on REMOTE attached to the running session ID."
+    (let ((default-directory (concat (or remote "") (file-name-as-directory dir))))
+      (agent-shell--start :config (agent-shell-anthropic-make-claude-code-config)
+                          :session-id id
+                          :new-session t)))
+
+  (defun al/agent-shell-kill ()
+    "Kill this agent shell, and its acp-mux session if no other shell is attached."
+    (interactive)
+    (let* ((shell (or (al/agents-panel--shell-of (current-buffer))
+                      (user-error "Not in an agent shell")))
+           (remote (file-remote-p (buffer-local-value 'default-directory shell)))
+           (id (map-nested-elt (buffer-local-value 'agent-shell--state shell)
+                               '(:session :id)))
+           (sole-client (and id al/agent-shell-use-mux
+                             (when-let* ((session (seq-find
+                                                   (lambda (s) (equal (alist-get 'sessionId s) id))
+                                                   (al/acp-mux--sessions remote))))
+                               (<= (alist-get 'clients session) 1)))))
+      (kill-buffer shell)
+      (when (and sole-client (not (buffer-live-p shell)))
+        (message "%s" (string-trim (al/acp-mux--call remote "kill" id)))
+        (al/agents-panel--fetch-mux-sessions))))
+  (dolist (map (list agent-shell-mode-map agent-shell-viewport-view-mode-map
+                     agent-shell-viewport-edit-mode-map))
+    (keymap-set map "C-x K" #'al/agent-shell-kill))
 
   ;; TRAMP: buffer transcript appends for remote shells, write once per turn
   (defvar-local al/agent-shell--transcript-pending nil
@@ -1053,32 +1095,6 @@ prefix that continues the tree on a line below the label."
            (abbreviate-file-name (directory-file-name dir)))
          'face 'completions-annotations))))
 
-  (defun al/agent-shell-switch-tree ()
-    "Switch to an agent shell, picked from a tree of shells and their forks."
-    (interactive)
-    (let* ((cands (or (al/agent-shell--tree-candidates)
-                      (user-error "No agent shells")))
-           (annotate
-            (lambda (label)
-              (let* ((shell (cdr (assoc label cands)))
-                     (info (buffer-local-value 'al/agent-shell-fork-info shell)))
-                (concat
-                 (when info
-                   (propertize (format-time-string "  ⑂ %H:%M" (plist-get info :time))
-                               'face 'completions-annotations))
-                 "  " (al/agent-shell--path shell)))))
-           (label (completing-read
-                   "Agent shell: "
-                   (lambda (str pred action)
-                     (if (eq action 'metadata)
-                         `(metadata (display-sort-function . identity)
-                                    (cycle-sort-function . identity)
-                                    (annotation-function . ,annotate))
-                       (complete-with-action action cands str pred)))
-                   nil t))
-           (shell (cdr (assoc label cands))))
-      (al/agent-shell--visit shell)))
-
   (defun al/agent-shell--visit (shell)
     "Show SHELL, or its viewport if viewports are preferred, in this window."
     (switch-to-buffer (or (when agent-shell-prefer-viewport-interaction
@@ -1089,11 +1105,15 @@ prefix that continues the tree on a line below the label."
   ;; agents panel: a side window listing running agent shells as a tree,
   ;; each as two lines (name, then directory), in a stable order with the
   ;; active shell underlined, and ● (working) or ○ (ready) in front.
+  ;; Below them, local acp-mux sessions no shell shows (◌), RET attaches.
   ;; It survives C-x 1 (no-delete-other-windows), C-x o and ace-window
   ;; skip it (M-SPC a a enters it), and its buffer refuses to be killed,
   ;; so killing buffers leaves it in place.
   (defvar al/agents-panel-buffer " *agents*")
   (defvar al/agents-panel--timer nil)
+  (defvar al/agents-panel--mux-sessions nil
+    "Sessions from the last local `acp-mux list', as alists.")
+  (defvar al/agents-panel--mux-process nil)
 
   (defface al/agents-panel-active '((t :underline t))
     "Face for the active shell in the agents panel.")
@@ -1103,19 +1123,24 @@ prefix that continues the tree on a line below the label."
     "<mouse-1>" #'al/agents-panel-visit
     "n" #'al/agents-panel-next
     "p" #'al/agents-panel-previous
+    "k" #'al/agents-panel-kill-session
     "q" #'al/agents-panel-leave)
 
   (define-derived-mode al/agents-panel-mode special-mode "Agents"
-    "Running agent shells, forks under their parent."
+    "Running agent shells, forks under their parent, then detached sessions."
     (setq truncate-lines t
-          left-margin-width 1         ; space between the border and the text
+          left-margin-width 1
           cursor-type 'bar
           mode-line-format
-          '(:eval (let ((shells (agent-shell-buffers)))
-                    (format " Agents: %d active, %d working" (length shells)
-                            (seq-count (lambda (b) (with-current-buffer b
-                                                     (shell-maker-busy)))
-                                       shells))))))
+          '(:eval (let ((shells (agent-shell-buffers))
+                        (detached (length (al/agents-panel--detached-sessions))))
+                    (concat
+                     (format " Agents: %d active, %d working" (length shells)
+                             (seq-count (lambda (b) (with-current-buffer b
+                                                      (shell-maker-busy)))
+                                        shells))
+                     (when (> detached 0)
+                       (format ", %d detached" detached)))))))
 
   (defun al/agents-panel--shell-of (buffer)
     "Return the agent shell BUFFER shows: itself, or a viewport's shell."
@@ -1129,39 +1154,124 @@ prefix that continues the tree on a line below the label."
     "Return the most recently used window outside the panel."
     (get-mru-window nil t nil t))
 
+  (defun al/agents-panel--fetch-mux-sessions ()
+    "Ask the local acp-mux daemon for its sessions, then redraw the panel."
+    (unless (process-live-p al/agents-panel--mux-process)
+      (let ((default-directory "~/")
+            (out (generate-new-buffer " *acp-mux list*" t)))
+        (setq al/agents-panel--mux-process
+              (make-process
+               :name "acp-mux list"
+               :buffer out
+               :command (list (al/acp-mux--program nil) "list" "--json")
+               :connection-type 'pipe
+               :noquery t
+               :stderr (null-device)
+               :sentinel
+               (lambda (proc _event)
+                 (unless (process-live-p proc)
+                   (when (zerop (process-exit-status proc))
+                     (with-demoted-errors "acp-mux list: %S"
+                       (setq al/agents-panel--mux-sessions
+                             (with-current-buffer out
+                               (json-parse-string (buffer-string)
+                                                  :object-type 'alist
+                                                  :array-type 'list
+                                                  :null-object nil)))))
+                   (kill-buffer out)
+                   (al/agents-panel--refresh))))))))
+
+  (defun al/agents-panel--detached-sessions ()
+    "Local acp-mux sessions that no agent shell here shows, by session id."
+    (let ((shown (mapcar (lambda (b)
+                           (map-nested-elt (buffer-local-value 'agent-shell--state b)
+                                           '(:session :id)))
+                         (agent-shell-buffers))))
+      (sort (seq-remove (lambda (s) (member (alist-get 'sessionId s) shown))
+                        al/agents-panel--mux-sessions)
+            :key (lambda (s) (alist-get 'sessionId s)))))
+
+  (defun al/agents-panel--shell-item (cand width active)
+    "Two-line panel text for CAND, a (LABEL . SHELL) tree candidate."
+    (let* ((label (car cand))
+           (shell (cdr cand))
+           (name (buffer-name shell))
+           (prefix (substring label 0 (- (length label) (length name))))
+           (cont (get-text-property 0 'al/tree-cont label)))
+      (propertize
+       (concat
+        (if (with-current-buffer shell (shell-maker-busy))
+            (propertize "● " 'face 'warning 'help-echo "Working")
+          (propertize "○ " 'face 'success 'help-echo "Ready"))
+        (propertize prefix 'face 'shadow)
+        (propertize (truncate-string-to-width
+                     name (max 1 (- width (string-width prefix) 2)) nil nil "…")
+                    'face (if (eq shell active)
+                              '(bold al/agents-panel-active)
+                            'bold))
+        "\n  "
+        (propertize cont 'face 'shadow)
+        (truncate-string-to-width
+         (al/agent-shell--path shell)
+         (max 1 (- width (string-width cont) 2)) nil nil "…")
+        "\n")
+       'al/item shell 'mouse-face 'highlight)))
+
+  (defun al/agents-panel--session-item (session width)
+    "Two-line panel text for SESSION, a detached acp-mux session."
+    (let-alist session
+      (let ((details (concat (abbreviate-file-name (directory-file-name (or .cwd "")))
+                             (if (equal .state "idle")
+                                 (format " · idle %s" (al/acp-mux--duration .idleSeconds))
+                               " · working")
+                             (when (> .clients 0)
+                               (format " · %d elsewhere" .clients)))))
+        (propertize
+         (concat
+          (if (equal .state "idle")
+              (propertize "◌ " 'face 'shadow 'help-echo "Detached")
+            (propertize "● " 'face 'warning 'help-echo "Detached, working"))
+          (propertize (truncate-string-to-width
+                       (or .title (substring .sessionId 0 8))
+                       (max 1 (- width 2)) nil nil "…")
+                      'face 'italic)
+          "\n  "
+          (propertize (truncate-string-to-width details (max 1 (- width 2)) nil nil "…")
+                      'face 'completions-annotations)
+          "\n")
+         'al/item .sessionId 'al/session session 'mouse-face 'highlight))))
+
   (defun al/agents-panel--render (width)
     "Return the panel text for a window WIDTH columns wide."
     (let ((active (when-let* ((win (al/agents-panel--main-window)))
-                    (al/agents-panel--shell-of (window-buffer win)))))
-      (mapconcat
-       (lambda (cand)
-         (let* ((label (car cand))
-                (shell (cdr cand))
-                (name (buffer-name shell))
-                (prefix (substring label 0 (- (length label) (length name))))
-                (cont (get-text-property 0 'al/tree-cont label))
-                (text
-                 (concat
-                  (if (with-current-buffer shell (shell-maker-busy))
-                      (propertize "● " 'face 'warning 'help-echo "Working")
-                    (propertize "○ " 'face 'success 'help-echo "Ready"))
-                  (propertize prefix 'face 'shadow)
-                  (propertize (truncate-string-to-width
-                               name (max 1 (- width (string-width prefix) 2)) nil nil "…")
-                              'face (if (eq shell active)
-                                        '(bold al/agents-panel-active)
-                                      'bold))
-                  "\n  "
-                  (propertize cont 'face 'shadow)
-                  (truncate-string-to-width
-                   (al/agent-shell--path shell)
-                   (max 1 (- width (string-width cont) 2)) nil nil "…")
-                  "\n")))
-           (propertize text 'al/shell shell 'mouse-face 'highlight)))
-       (al/agent-shell--tree-candidates t))))
+                    (al/agents-panel--shell-of (window-buffer win))))
+          (detached (al/agents-panel--detached-sessions)))
+      (concat
+       (mapconcat (lambda (cand) (al/agents-panel--shell-item cand width active))
+                  (al/agent-shell--tree-candidates t))
+       (when detached
+         (concat (propertize "\nDetached\n" 'face 'shadow)
+                 (mapconcat (lambda (s) (al/agents-panel--session-item s width))
+                            detached))))))
+
+  (defun al/agents-panel--item-start (pos)
+    "Start of the item at POS, or POS when it is not inside one."
+    (let ((item (get-text-property pos 'al/item)))
+      (if (and item (> pos (point-min))
+               (equal item (get-text-property (1- pos) 'al/item)))
+          (previous-single-property-change pos 'al/item nil (point-min))
+        pos)))
+
+  (defun al/agents-panel--item-starts ()
+    "Positions where the panel's items start, in order."
+    (let ((pos (point-min)) starts)
+      (while pos
+        (when (get-text-property pos 'al/item) (push pos starts))
+        (setq pos (next-single-property-change pos 'al/item)))
+      (nreverse starts)))
 
   (defun al/agents-panel--refresh ()
-    "Redraw the panel if it is visible, keeping point on the same shell."
+    "Redraw the panel if it is visible, keeping point on the same item."
     (with-demoted-errors "agents panel: %S"
       (when-let* ((buf (get-buffer al/agents-panel-buffer))
                   (win (get-buffer-window buf t)))
@@ -1170,40 +1280,61 @@ prefix that continues the tree on a line below the label."
             (unless (equal-including-properties text (buffer-string))
               (let* ((inhibit-read-only t)
                      (pt (window-point win))
-                     (shell (get-text-property pt 'al/shell))
-                     ;; 0 on an item's name line, 1 on its directory line
-                     (line (% (1- (line-number-at-pos pt)) 2))
-                     (start-shell (get-text-property (window-start win) 'al/shell)))
+                     (item (get-text-property pt 'al/item))
+                     (line (- (line-number-at-pos pt)
+                              (line-number-at-pos (al/agents-panel--item-start pt))))
+                     (start-item (get-text-property (window-start win) 'al/item)))
                 (erase-buffer)
                 (insert text)
-                (cl-flet ((find (s)
+                (cl-flet ((find (it)
                             (goto-char (point-min))
                             (when-let* ((m (text-property-search-forward
-                                            'al/shell s #'eq)))
+                                            'al/item it #'equal)))
                               (prop-match-beginning m))))
-                  (let ((start (or (and start-shell (find start-shell)) (point-min)))
-                        (new (or (and shell (find shell)) (point-min))))
+                  (let ((start (or (and start-item (find start-item)) (point-min)))
+                        (new (or (and item (find item)) (point-min))))
                     (goto-char new)
-                    (forward-line (if shell line 0))
+                    (forward-line (if item line 0))
                     (set-window-point win (point))
                     (set-window-start win start t)))))))))
     (force-mode-line-update t))
+
+  (defun al/agents-panel--tick ()
+    "Redraw the visible panel and refresh its detached sessions."
+    (when (get-buffer-window al/agents-panel-buffer t)
+      (al/agents-panel--refresh)
+      (al/agents-panel--fetch-mux-sessions)))
 
   (defun al/agents-panel--keep ()
     (not (equal (buffer-name) al/agents-panel-buffer)))
   (add-hook 'kill-buffer-query-functions #'al/agents-panel--keep)
 
+  (defun al/delete-other-windows-beside-side-windows (orig &optional window interactive)
+    "Make `delete-other-windows' work when the main area was split as siblings
+of a side window, where Emacs takes one live window for the whole main area."
+    (let* ((window (window-normalize-window window))
+           (others (seq-remove (lambda (w) (or (eq w window)
+                                               (window-parameter w 'window-side)))
+                               (window-list (window-frame window) 'nomini window))))
+      (if (and others (window-live-p (window-main-window (window-frame window))))
+          (let ((ignore-window-parameters t))
+            (mapc #'delete-window others))
+        (funcall orig window interactive))))
+  (advice-add 'delete-other-windows :around
+              #'al/delete-other-windows-beside-side-windows)
+
   (defun al/agents-panel-next (n)
-    "Move to the next shell, or N shells forward.  Each shell is two lines."
+    "Move to the next item, or N items forward."
     (interactive "p")
-    (let* ((count (/ (count-lines (point-min) (point-max)) 2))
-           (item (+ (/ (1- (line-number-at-pos)) 2) n)))
-      (when (> count 0)
-        (goto-char (point-min))
-        (forward-line (* 2 (max 0 (min item (1- count))))))))
+    (when-let* ((starts (al/agents-panel--item-starts)))
+      (let ((current (or (cl-position-if (lambda (s) (<= s (point))) starts
+                                         :from-end t)
+                         -1)))
+        (goto-char (nth (max 0 (min (+ current n) (1- (length starts))))
+                        starts)))))
 
   (defun al/agents-panel-previous (n)
-    "Move to the previous shell, or N shells back."
+    "Move to the previous item, or N items back."
     (interactive "p")
     (al/agents-panel-next (- n)))
 
@@ -1214,14 +1345,28 @@ prefix that continues the tree on a line below the label."
       (select-window win)))
 
   (defun al/agents-panel-visit (&optional event)
-    "Show the shell at point (or clicked) in the main window."
+    "Show the shell at point (or clicked) in the main window.
+On a detached session, attach a new shell to it."
     (interactive (list last-nonmenu-event))
     (when (mouse-event-p event) (posn-set-point (event-end event)))
-    (let ((shell (or (get-text-property (point) 'al/shell)
-                     (user-error "No shell here"))))
+    (let ((item (or (get-text-property (point) 'al/item)
+                    (user-error "No agent here")))
+          (session (get-text-property (point) 'al/session)))
       (al/agents-panel-leave)
-      (al/agent-shell--visit shell)
+      (if session
+          (al/acp-mux--attach nil item (alist-get 'cwd session))
+        (al/agent-shell--visit item))
       (al/agents-panel--refresh)))
+
+  (defun al/agents-panel-kill-session ()
+    "Kill the detached acp-mux session at point."
+    (interactive nil al/agents-panel-mode)
+    (let ((session (or (get-text-property (point) 'al/session)
+                       (user-error "Not on a detached session"))))
+      (let-alist session
+        (when (yes-or-no-p (format "Kill session %s? " (or .title .sessionId)))
+          (message "%s" (string-trim (al/acp-mux--call nil "kill" .sessionId)))
+          (al/agents-panel--fetch-mux-sessions)))))
 
   (defun al/agents-panel ()
     "Toggle the agents side panel."
@@ -1236,13 +1381,13 @@ prefix that continues the tree on a line below the label."
          buf '((side . right) (slot . 0) (window-width . 50) (dedicated . t)
                (window-parameters (no-delete-other-windows . t)
                                   (no-other-window . t))))
-        (al/agents-panel--refresh)
+        (al/agents-panel--tick)
         (unless al/agents-panel--timer
           (setq al/agents-panel--timer
-                (run-with-timer 2 2 #'al/agents-panel--refresh))))))
+                (run-with-timer 2 2 #'al/agents-panel--tick))))))
 
   (defun al/agents-panel--quick (action)
-    "Pick a shell in the panel with avy labels and call ACTION at it.
+    "Pick an item in the panel with avy and call ACTION at it.
 Shows the panel first if hidden.  ACTION runs with the panel selected."
     (require 'avy)
     (unless (get-buffer-window al/agents-panel-buffer)
@@ -1250,22 +1395,19 @@ Shows the panel first if hidden.  ACTION runs with the panel selected."
     (al/agents-panel--refresh)
     (let* ((win (get-buffer-window al/agents-panel-buffer))
            (cands (with-current-buffer al/agents-panel-buffer
-                    (save-excursion
-                      (goto-char (point-min))
-                      (cl-loop until (eobp)
-                               collect (cons (point) win)
-                               do (forward-line 2)))))
+                    (mapcar (lambda (pos) (cons pos win))
+                            (al/agents-panel--item-starts))))
            (avy-action (lambda (pt) (goto-char pt) (funcall action))))
-      (unless cands (user-error "No agent shells"))
+      (unless cands (user-error "No agents"))
       (avy-process cands)))
 
   (defun al/agents-panel-quick-exit ()
-    "Pick a shell from the panel with avy and visit it."
+    "Pick an agent from the panel with avy and visit it."
     (interactive)
     (al/agents-panel--quick #'al/agents-panel-visit))
 
   (defun al/agents-panel-quick-jump ()
-    "Pick a shell from the panel with avy and move to it in the panel."
+    "Pick an agent from the panel with avy and move to it in the panel."
     (interactive)
     (al/agents-panel--quick #'ignore))
 
