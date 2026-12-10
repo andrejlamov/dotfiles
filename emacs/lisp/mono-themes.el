@@ -154,17 +154,28 @@
     `(error ((,c :inherit bold :foreground ,err)))
     `(warning ((,c :inherit bold :foreground ,warning)))))
 
-(defun mono-themes-recolor (palette hue)
-  "PALETTE with every color moved to HUE, a fraction of the color wheel."
-  (mapcar (pcase-lambda (`(,name ,value))
-            (pcase-let ((`(,_ ,saturation ,lightness)
-                         (apply #'color-rgb-to-hsl
-                                (mapcar (lambda (v) (/ v 65535.0))
-                                        (color-values-from-color-spec value)))))
-              (list name (apply #'color-rgb-to-hex
-                                (append (color-hsl-to-rgb hue saturation lightness)
-                                        '(2))))))
-          palette))
+(defconst mono-themes-glow-threshold 0.3
+  "Colors lighter than this are text, which glow; darker ones are backgrounds.")
+
+(defun mono-themes-recolor (palette hue &optional glow)
+  "PALETTE with every color moved to HUE, a fraction of the color wheel.
+GLOW moves text colors that far toward full saturation, capped there,
+and a tenth of that toward white."
+  (let ((glow (or glow 0)))
+    (mapcar (pcase-lambda (`(,name ,value))
+              (pcase-let* ((`(,_ ,saturation ,lightness)
+                            (apply #'color-rgb-to-hsl
+                                   (mapcar (lambda (v) (/ v 65535.0))
+                                           (color-values-from-color-spec value))))
+                           (text (> lightness mono-themes-glow-threshold))
+                           (saturation (if text (min 1 (+ saturation (* glow (- 1 saturation))))
+                                         saturation))
+                           (lightness (if text (+ lightness (* 0.1 glow (- 1 lightness)))
+                                        lightness)))
+                (list name (apply #'color-rgb-to-hex
+                                  (append (color-hsl-to-rgb hue saturation lightness)
+                                          '(2))))))
+            palette)))
 
 (defun mono-themes-define (name description palette-partial)
   "Define theme NAME from PALETTE-PARTIAL, a list of (COLOR-NAME HEX)."
