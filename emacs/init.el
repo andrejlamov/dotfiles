@@ -211,6 +211,13 @@
   (define-key al/meta-spc-map (kbd "w u") 'winner-undo)
   (define-key al/meta-spc-map (kbd "w r") 'winner-redo))
 
+(use-package system-sleep
+  :ensure nil
+  :init
+  (defun al/system-sleep-has-dbus-p ()
+    (featurep 'dbusbind))
+  (advice-add 'system-sleep-enable :before-while #'al/system-sleep-has-dbus-p))
+
 (use-package vertico
   :custom
   (vertico-scroll-margin 0)
