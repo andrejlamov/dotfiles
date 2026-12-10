@@ -368,7 +368,8 @@
    ("C-x 5 b" . consult-buffer-other-frame)
    ("C-x t b" . consult-buffer-other-tab)
    ("C-x r b" . consult-bookmark)
-   ("C-x p b" . consult-project-buffer))
+   ("C-x p b" . consult-project-buffer)
+   ("M-s g" . consult-git-grep))
   :config
   ;; Agent shells (narrow a) and shells (narrow s) get their own groups
   ;; in `consult-buffer' and are left out of the plain Buffer group.
@@ -432,6 +433,10 @@
   :ensure t
   :demand t
   :after (embark consult))
+
+(use-package consult-ls-git
+  :ensure t
+  :bind ("M-s l" . consult-ls-git-ls-files))
 
 ;; Persist history over Emacs restarts. Vertico sorts by history position.
 (use-package savehist
@@ -500,10 +505,8 @@
 (use-package al-live
   :load-path "../lisp/"
   :bind (("M-s G" . al-live/grep)
-         ("M-s g" . al-live/git-grep)
          ("M-s o" . al-live/occur)
-         ("M-s f" . al-live/find)
-         ("M-s l" . al-live/git-ls-files))
+         ("M-s f" . al-live/find))
   :config
   (define-key occur-mode-map (kbd "C-c C-p") 'occur-edit-mode)
   (setq list-matching-lines-default-context-lines 0))
