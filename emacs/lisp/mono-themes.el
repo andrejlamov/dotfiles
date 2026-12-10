@@ -198,4 +198,33 @@ color's saturation."
   (mapc #'disable-theme custom-enabled-themes)
   (load-theme theme t))
 
+(defun mono-themes--face-attributes (theme)
+  "Alist of (FACE . ATTRIBUTES) that THEME sets, for faces defined now.
+A face set more than once gets its last setting, as when THEME is enabled."
+  (unless (get theme 'theme-settings)
+    (load-theme theme t t))
+  (let (faces)
+    (dolist (setting (get theme 'theme-settings))
+      (pcase-let ((`(,kind ,face ,_ ,spec) setting))
+        (when-let* (((eq kind 'theme-face))
+                    ((facep face))
+                    (attributes (face-spec-choose spec)))
+          (setf (alist-get face faces) attributes))))
+    faces))
+
+(defvar-local mono-themes--buffer-remaps nil
+  "Face remapping cookies of this buffer's own theme.")
+
+(defun mono-themes-buffer (theme)
+  "Show the current buffer in THEME's colors.
+Picking the globally enabled theme drops the buffer's own colors."
+  (interactive
+   (list (intern (completing-read "Buffer theme: " mono-themes nil t))))
+  (mapc #'face-remap-remove-relative mono-themes--buffer-remaps)
+  (setq mono-themes--buffer-remaps
+        (unless (memq theme custom-enabled-themes)
+          (mapcar (pcase-lambda (`(,face . ,attributes))
+                    (face-remap-add-relative face attributes))
+                  (mono-themes--face-attributes theme)))))
+
 (provide 'mono-themes)
