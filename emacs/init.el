@@ -570,7 +570,7 @@
   (connection-local-set-profiles
    '(:application tramp :protocol "ssh") 'al/direct-async)
   (add-to-list 'tramp-connection-properties
-               (list "\\`/ssh:\\(?:[^@:]+@\\)?lamov\\.com:" "direct-async"
+               (list "\\`/ssh:\\(?:[^@:]+@\\)?lamov\\(?:\\.com\\)?:" "direct-async"
                      (list "-T" "-o"
                            (concat "ControlPath="
                                    (expand-file-name
