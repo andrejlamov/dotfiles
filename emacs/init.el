@@ -522,17 +522,10 @@
   (setq which-key-idle-delay 0)
   (which-key-mode))
 
-(use-package al-live
-  :load-path "../lisp/"
-  :bind (("M-s G" . al-live/grep)
-         ("M-s o" . al-live/occur)
-         ("M-s f" . al-live/find))
-  :config
-  (define-key occur-mode-map (kbd "C-c C-p") 'occur-edit-mode)
-  (setq list-matching-lines-default-context-lines 0))
-
-(use-package al-debouncer
-  :load-path "../lisp/")
+(use-package replace
+  :ensure nil
+  :bind (:map occur-mode-map
+         ("C-c C-p" . occur-edit-mode)))
 
 (use-package eglot
   :ensure t
