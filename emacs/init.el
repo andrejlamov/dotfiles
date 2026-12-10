@@ -237,6 +237,26 @@
         '(read-only t cursor-intangible t face minibuffer-prompt)))
 
 
+(use-package pixel-scroll
+  :ensure nil
+  :preface
+  (defun al/scroll-half-page-down ()
+    "Smoothly scroll the text up by half a window."
+    (interactive)
+    (pixel-scroll-precision-interpolate (- (/ (window-text-height nil t) 2)) nil 1))
+  (defun al/scroll-half-page-up ()
+    "Smoothly scroll the text down by half a window."
+    (interactive)
+    (pixel-scroll-precision-interpolate (/ (window-text-height nil t) 2) nil 1))
+  :custom
+  (pixel-scroll-precision-interpolate-page t)
+  (pixel-scroll-precision-use-momentum t)
+  :bind
+  (([remap scroll-up-command] . al/scroll-half-page-down)
+   ([remap scroll-down-command] . al/scroll-half-page-up))
+  :init
+  (pixel-scroll-precision-mode 1))
+
 (use-package winner
   :ensure nil
   :init
