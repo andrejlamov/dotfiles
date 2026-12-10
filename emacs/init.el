@@ -1111,6 +1111,8 @@ prefix that continues the tree on a line below the label."
   ;; so killing buffers leaves it in place.
   (defvar al/agents-panel-buffer " *agents*")
   (defvar al/agents-panel--timer nil)
+  (defvar al/agents-panel--picking nil
+    "Non-nil while avy picks an item, so redraws don't wipe its hints.")
   (defvar al/agents-panel--mux-sessions nil
     "Alist of (REMOTE . SESSIONS) from the last `acp-mux list' on each host.
 REMOTE is a TRAMP prefix, nil for this machine; SESSIONS are alists.")
@@ -1309,7 +1311,8 @@ REMOTE is a TRAMP prefix, nil for this machine; SESSIONS are alists.")
   (defun al/agents-panel--refresh ()
     "Redraw the panel if it is visible, keeping point on the same item."
     (with-demoted-errors "agents panel: %S"
-      (when-let* ((buf (get-buffer al/agents-panel-buffer))
+      (when-let* (((not al/agents-panel--picking))
+                  (buf (get-buffer al/agents-panel-buffer))
                   (win (get-buffer-window buf t)))
         (with-current-buffer buf
           (let ((text (al/agents-panel--render (1- (window-body-width win)))))
@@ -1435,7 +1438,9 @@ Shows the panel first if hidden.  ACTION runs with the panel selected."
                             (al/agents-panel--item-starts))))
            (avy-action (lambda (pt) (goto-char pt) (funcall action))))
       (unless cands (user-error "No agents"))
-      (avy-process cands)))
+      (let ((al/agents-panel--picking t))
+        (avy-process cands))
+      (al/agents-panel--refresh)))
 
   (defun al/agents-panel-quick-exit ()
     "Pick an agent from the panel with avy and visit it."
