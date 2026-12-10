@@ -1,5 +1,6 @@
 ;;; -*- lexical-binding: t -*-
 
+(require 'cl-lib)
 (require 'color)
 (require-theme 'modus-themes)
 
@@ -152,28 +153,27 @@
     `(error ((,c :inherit bold :foreground ,err)))
     `(warning ((,c :inherit bold :foreground ,warning)))))
 
-(defconst mono-themes-glow-threshold 0.3
-  "Colors lighter than this are text, which glow; darker ones are backgrounds.")
+(defconst mono-themes-text-threshold 0.3
+  "Colors lighter than this are text; darker ones are backgrounds.")
 
-(defun mono-themes-recolor (palette hue &optional glow)
+(cl-defun mono-themes-recolor (palette &key (hue 0) (saturate 0) (lighten 0) saturation)
   "PALETTE with every color moved to HUE, a fraction of the color wheel.
-GLOW moves text colors that far toward full saturation, capped there,
-and a tenth of that toward white."
-  (let ((glow (or glow 0)))
-    (mapcar (pcase-lambda (`(,name ,value))
-              (pcase-let* ((`(,_ ,saturation ,lightness)
-                            (apply #'color-rgb-to-hsl
-                                   (mapcar (lambda (v) (/ v 65535.0))
-                                           (color-values-from-color-spec value))))
-                           (text (> lightness mono-themes-glow-threshold))
-                           (saturation (if text (min 1 (+ saturation (* glow (- 1 saturation))))
-                                         saturation))
-                           (lightness (if text (+ lightness (* 0.1 glow (- 1 lightness)))
-                                        lightness)))
-                (list name (apply #'color-rgb-to-hex
-                                  (append (color-hsl-to-rgb hue saturation lightness)
-                                          '(2))))))
-            palette)))
+Text colors move SATURATE of the way toward full saturation and LIGHTEN
+of the way toward white.  SATURATION, when non-nil, replaces every
+color's saturation."
+  (mapcar (pcase-lambda (`(,name ,value))
+            (pcase-let* ((`(,_ ,s ,l)
+                          (apply #'color-rgb-to-hsl
+                                 (mapcar (lambda (v) (/ v 65535.0))
+                                         (color-values-from-color-spec value))))
+                         (text (> l mono-themes-text-threshold))
+                         (s (cond (saturation)
+                                  (text (min 1 (+ s (* saturate (- 1 s)))))
+                                  (t s)))
+                         (l (if text (+ l (* lighten (- 1 l))) l)))
+              (list name (apply #'color-rgb-to-hex
+                                (append (color-hsl-to-rgb hue s l) '(2))))))
+          palette))
 
 (defun mono-themes-define (name description palette-partial)
   "Define theme NAME from PALETTE-PARTIAL, a list of (COLOR-NAME HEX)."
@@ -184,5 +184,17 @@ and a tenth of that toward white."
     (unless (boundp overrides) (set overrides nil))
     (modus-themes-theme name 'mono-themes description 'dark
                         palette nil overrides 'mono-themes-faces)))
+
+(defconst mono-themes '(matrix-mono amber-mono white-mono red-mono)
+  "The monochrome themes, in the order `mono-themes-switch' offers them.")
+
+(defun mono-themes-switch (theme)
+  "Load THEME, one of `mono-themes', replacing whatever theme is enabled."
+  (interactive
+   (list (intern (completing-read "Theme: " mono-themes nil t nil nil
+                                  (symbol-name (cadr (memq (car custom-enabled-themes)
+                                                           (append mono-themes mono-themes))))))))
+  (mapc #'disable-theme custom-enabled-themes)
+  (load-theme theme t))
 
 (provide 'mono-themes)
