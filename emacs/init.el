@@ -615,10 +615,6 @@
   :ensure t)
 
 
-(use-package al-typo
-  :load-path "../lisp"
-  :commands typo)
-
 (use-package wgrep
   :config
   (setq wgrep-auto-save-buffer t))
