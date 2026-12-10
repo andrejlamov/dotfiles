@@ -1388,6 +1388,47 @@ Shows the panel first if hidden.  ACTION runs with the panel selected."
   (advice-add 'agent-shell--svg-header-geometry
               :filter-return #'al/agent-shell--header-compact)
 
+  (defun al/agent-shell--svg-row-width (row)
+    (+ (string-to-number (format "%s" (dom-attr row 'x)))
+       (agent-shell--svg-text-width row)
+       (* (frame-char-width) (length (dom-by-tag row 'tspan)))))
+
+  (defun al/agent-shell--svg-join-rows (svg available-width)
+    (pcase (dom-by-tag svg 'text)
+      (`(,top ,bottom)
+       (let* ((separator (dom-node 'tspan
+                                   `((fill . ,(agent-shell--svg-fill-color 'default))
+                                     (dx . "8"))
+                                   "➤"))
+              (bottom-spans (dom-children bottom))
+              (joined-width (+ (al/agent-shell--svg-row-width top)
+                               (agent-shell--svg-text-width
+                                (apply #'dom-node 'text nil separator bottom-spans))
+                               (* (frame-char-width) (1+ (length bottom-spans))))))
+         (when (<= (+ joined-width 16) available-width)
+           (let* ((font-size (string-to-number (format "%s" (dom-attr top 'font-size))))
+                  (pad (/ font-size 4))
+                  (baseline (string-to-number (format "%s" (dom-attr top 'y)))))
+             (dom-set-attribute (car bottom-spans) 'dx "8")
+             (dolist (span (cons separator bottom-spans))
+               (dom-append-child top span))
+             (dom-remove-node svg bottom)
+             (dom-set-attribute svg 'width (+ joined-width 16))
+             (dom-set-attribute svg 'height (+ baseline (* 2 pad))))))))
+    svg)
+
+  (defun al/agent-shell--header-one-row (orig header-model)
+    (let ((svg-image-function (symbol-function 'svg-image))
+          (available-width (map-elt header-model :width)))
+      (cl-letf (((symbol-function 'svg-image)
+                 (lambda (svg &rest props)
+                   (apply svg-image-function
+                          (al/agent-shell--svg-join-rows svg available-width)
+                          props))))
+        (funcall orig header-model))))
+  (advice-add 'agent-shell--render-header-model-uncached
+              :around #'al/agent-shell--header-one-row)
+
   (defun al/agent-shell-redraw-headers (&rest _)
     "Rebuild every agent shell's header, which bakes in the theme's colors."
     (dolist (buf (buffer-list))
