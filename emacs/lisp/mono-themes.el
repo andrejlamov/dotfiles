@@ -3,7 +3,7 @@
 ;;; Code:
 
 (require 'color)
-(require 'modus-themes)
+(require-theme 'modus-themes)
 
 (defconst mono-themes-green-palette
   '((bg-main "#010802")

@@ -16,8 +16,6 @@
   :init
   (exec-path-from-shell-initialize))
 
-(use-package ef-themes)
-
 (use-package emacs
   :custom
   (tab-always-indent 'complete)
@@ -49,7 +47,6 @@
   (setq register-preview-delay 0)
 
   ;; theme
-  (require 'ef-themes)
   (add-to-list 'custom-theme-load-path
                (expand-file-name "lisp" user-emacs-directory))
   (load-theme 'amber-mono t nil)
