@@ -42,7 +42,6 @@
                (expand-file-name "lisp" user-emacs-directory))
   (load-theme 'amber-mono t nil)
   (define-key al/meta-spc-map (kbd "t") 'mono-themes-switch)
-  (define-key al/meta-spc-map (kbd "T") 'mono-themes-buffer)
   (if (equal (system-name) "asus-void")
       (set-face-attribute 'default nil :height 100)
     (set-face-attribute 'default nil :height 120))
