@@ -17,8 +17,6 @@
       scroll-bar-mode nil)
 (setq visible-bell nil)
 
-;; packages: load autoloads from one precomputed file
-(setq package-quickstart t)
 ;; native-comp: don't pop up *Warnings* while compiling in the background
 (setq native-comp-async-report-warnings-errors 'silent)
 

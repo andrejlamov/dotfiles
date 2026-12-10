@@ -1,5 +1,4 @@
 ;;; -*- lexical-binding: t -*-
-;; package.el isn't loaded at startup with package-quickstart
 (with-eval-after-load 'package
   (add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t))
 
