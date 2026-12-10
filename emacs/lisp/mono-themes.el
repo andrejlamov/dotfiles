@@ -185,7 +185,8 @@ color's saturation."
     (modus-themes-theme name 'mono-themes description 'dark
                         palette nil overrides 'mono-themes-faces)))
 
-(defconst mono-themes '(matrix-mono amber-mono white-mono red-mono)
+(defconst mono-themes '(matrix-mono amber-mono white-mono red-mono
+                                     purple-mono pink-mono light-blue-mono)
   "The monochrome themes, in the order `mono-themes-switch' offers them.")
 
 (defun mono-themes-switch (theme)
