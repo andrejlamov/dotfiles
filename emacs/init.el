@@ -614,9 +614,6 @@
   (define-key al/meta-spc-map (kbd "a a") 'al/agents-panel-select)
   (define-key al/meta-spc-map (kbd "a :") 'al/agents-panel-quick-exit)
   (define-key al/meta-spc-map (kbd "a \"") 'al/agents-panel-quick-jump)
-  :custom
-  (agent-shell-busy-indicator-frames
-   (lambda () agent-shell-prompt-busy-frames))
   :config
   (defun al/agent-shell-tramp-path (path)
     "Map PATH between Emacs TRAMP names and the remote agent's local paths."
