@@ -7,7 +7,6 @@
 (use-package s)
 (use-package dash)
 
-
 (use-package exec-path-from-shell
   :defer nil
   :ensure t
@@ -22,22 +21,16 @@
   :config
   (global-auto-revert-mode t)
 
-  ;; long lines: switch to so-long-mode instead of hanging
   (global-so-long-mode 1)
 
-  ;; server, so emacsclient can connect
   (require 'server)
   (unless (server-running-p) (server-start))
 
-  ;; meta space
   (defvar al/meta-spc-map (make-sparse-keymap))
   (global-set-key (kbd "M-SPC") al/meta-spc-map)
 
-  ;; grep
   (setq grep-save-buffers t)
 
-
-  ;; registers
   (define-key al/meta-spc-map "R" 'point-to-register)
   (define-key al/meta-spc-map "r" 'jump-to-register)
   (advice-add 'jump-to-register :after (lambda (&rest r)
@@ -45,7 +38,6 @@
                                            (end-of-buffer))))
   (setq register-preview-delay 0)
 
-  ;; theme
   (add-to-list 'custom-theme-load-path
                (expand-file-name "lisp" user-emacs-directory))
   (load-theme 'amber-mono t nil)
@@ -53,10 +45,8 @@
       (set-face-attribute 'default nil :height 100)
     (set-face-attribute 'default nil :height 120))
 
-  ;; emoji (needs the noto-fonts-emoji package)
   (set-fontset-font t 'emoji "Noto Color Emoji" nil 'prepend)
 
-  ;; mode line: loud indicator when the buffer is remote (tramp)
   (defface al/mode-line-remote
     '((t :weight bold))
     "Face for the remote (tramp) indicator in the mode line.")
@@ -70,35 +60,10 @@
                           'face 'al/mode-line-remote
                           'help-echo (concat "Remote: " remote)))))
   (put 'al/mode-line-remote 'risky-local-variable t)
-  ;; wrapped in ("" ...): a list starting with a symbol is a conditional
   (unless (member '("" al/mode-line-remote) (default-value 'mode-line-format))
     (setq-default mode-line-format
                   (cons '("" al/mode-line-remote) (default-value 'mode-line-format))))
 
-  ;; (defun my/apply-monochrome-bold-syntax ()
-  ;;   "Strip colors from font-lock and use typography instead."
-  ;;   (interactive)
-  ;;   (let ((fg (face-attribute 'default :foreground)))
-  ;;     ;; Reset common faces to default foreground
-  ;;     (dolist (face '(font-lock-variable-name-face
-  ;;                     font-lock-function-name-face
-  ;;                     font-lock-type-face
-  ;;                     font-lock-constant-face
-  ;;                     font-lock-string-face
-  ;;                     font-lock-warning-face))
-  ;;       (set-face-attribute face nil :foreground fg :weight 'normal :slant 'normal))
-
-  ;;     ;; Set specific typographic rules
-  ;;     (set-face-attribute 'font-lock-keyword-face nil :foreground fg :weight 'bold)
-  ;;     (set-face-attribute 'font-lock-builtin-face nil :foreground fg :weight 'bold)
-  ;;     (set-face-attribute 'font-lock-string-face nil :foreground fg :weight 'bold)
-  ;;     (set-face-attribute 'font-lock-comment-face nil :foreground fg :slant 'italic)))
-
-  ;; ;; Run it now:
-  ;; (my/apply-monochrome-bold-syntax)
-
-  ;; rename-buffer: prefill the minibuffer with the current name.
-  ;; The advice's interactive spec replaces the original one.
   (defun al/rename-buffer-prefill (newname &optional unique)
     (interactive
      (list (read-string "Rename buffer (to new name): "
@@ -122,7 +87,6 @@
     (find-file "~/.config/emacs/init.el"))
   (define-key al/meta-spc-map (kbd "a i") 'al/open-init)
 
-  ;; shell
   (require 's)
   (defun al/named-shell (name)
     (interactive "sName:")
@@ -131,18 +95,14 @@
   (add-hook 'shell-mode-hook
             (lambda ()
               (setenv "PAGER" "cat")))
-  ;; highiligh line
   (setq-default cursor-in-non-selected-windows nil)
   (add-hook 'prog-mode-hook 'hl-line-mode)
 
-  ;; cursor
   (blink-cursor-mode -1)
 
-  ;; default to truncate long lines
   (setq-default truncate-lines nil)
   (global-visual-line-mode 1)
   (setq visual-wrap-extra-indent 2)
-
 
   (defun al/truncate ()
     (interactive)
@@ -153,35 +113,25 @@
   (add-hook 'compilation-mode-hook 'al/truncate)
 
   (global-visual-wrap-prefix-mode 1)
-  ;; remove truncate dollar sign
   (set-display-table-slot standard-display-table 'truncation ?\ )
 
-
-
-
-  ;; redisplay speed
   (setq redisplay-skip-fontification-on-input t
         fast-but-imprecise-scrolling t
-        inhibit-compacting-font-caches t ; emoji font
+        inhibit-compacting-font-caches t
         auto-window-vscroll nil)
   (setq-default bidi-paragraph-direction 'left-to-right
                 bidi-inhibit-bpa t)
 
-  ;; gc: high during startup (early-init.el), moderate afterwards
   (add-hook 'emacs-startup-hook
             (lambda () (setq gc-cons-threshold (* 32 1024 1024))))
 
-  ;; process output (eglot, agent-shell, vterm, shells): read bigger chunks
   (setq read-process-output-max (* 1024 1024)
         process-adaptive-read-buffering nil)
 
-  ;; just stop
   (setq make-backup-files nil)
   (setq auto-save-default nil)
-  ;; align
   (setq align-region-separate 'entire)
 
-  ;;isearch
   (setq isearch-regexp-lax-whitespace t)
   (global-set-key (kbd "C-s") 'isearch-forward-regexp)
   (global-set-key (kbd "C-r") 'isearch-backward-regexp)
@@ -203,7 +153,6 @@
                               (display-line-numbers-mode)
                               (setq display-line-numbers-type 'relative)))
 
-  ;; compile mode
   (add-hook 'compilation-filter-hook 'ansi-color-compilation-filter)
   (setq compilation-always-kill t
         compilation-ask-about-save nil
@@ -213,7 +162,6 @@
   (define-key al/meta-spc-map (kbd "C") 'recompile)
   (define-key al/meta-spc-map (kbd "c") 'compile)
 
-  ;; js default
   (setq js-indent-level 2
         js-jsx-indent-level 2)
 
@@ -234,7 +182,6 @@
   (setq read-extended-command-predicate #'command-completion-default-include-p)
   (setq minibuffer-prompt-properties
         '(read-only t cursor-intangible t face minibuffer-prompt)))
-
 
 (use-package pixel-scroll
   :ensure nil
@@ -266,17 +213,15 @@
 
 (use-package vertico
   :custom
-  (vertico-scroll-margin 0) ;; Different scroll margin
-  (vertico-count 20)        ;; Show more candidates
-  (vertico-resize nil)      ;; Grow and shrink the Vertico minibuffer
-  (vertico-cycle t) ;; Enable cycling for `vertico-next/previous'
+  (vertico-scroll-margin 0)
+  (vertico-count 20)
+  (vertico-resize nil)
+  (vertico-cycle t)
   :init
   (vertico-mode)
   (keymap-set vertico-map "C-;" #'vertico-quick-exit)
   (keymap-set vertico-map "C-:" #'vertico-quick-insert))
 
-;; Reopen the last minibuffer session (e.g. a closed `consult-buffer')
-;; with its input and selection. C-u M-R picks from earlier sessions.
 (use-package vertico-repeat
   :ensure nil
   :after vertico
@@ -287,10 +232,6 @@
   :init
   (marginalia-mode)
   :config
-  ;; Buffers: the file/directory column uses all the space left on the
-  ;; line and is only truncated when it doesn't fit. Agent-shell buffers
-  ;; also show whether they run over TRAMP or locally, and which shell
-  ;; they were forked from.
   (defun al/marginalia--agent-shell-fork (buffer)
     "Fork label for agent-shell BUFFER, or nil if it isn't a fork."
     (when-let* (((boundp 'al/agent-shell-fork-info))
@@ -368,17 +309,12 @@
   (("C-." . embark-act)
    ("C-h B" . embark-bindings))
   :custom
-  ;; After a prefix key, C-h lists its bindings via completion.
   (prefix-help-command #'embark-prefix-help-command)
   :config
-  ;; Kill buffers and windows without asking.
   (dolist (cmd '(kill-buffer embark-kill-buffer-and-window))
     (setf (alist-get cmd embark-pre-action-hooks)
           (remq 'embark--confirm (alist-get cmd embark-pre-action-hooks)))))
 
-;; Buffer switching with live preview. In `consult-buffer', type a
-;; narrowing key then SPC to filter: b buffers, f recent files,
-;; m bookmarks, p project buffers/files, SPC hidden buffers.
 (use-package consult
   :ensure t
   :bind
@@ -390,8 +326,6 @@
    ("C-x p b" . consult-project-buffer)
    ("M-s g" . consult-git-grep))
   :config
-  ;; Agent shells (narrow a) and shells (narrow s) get their own groups
-  ;; in `consult-buffer' and are left out of the plain Buffer group.
   (defvar al/consult-agent-shell-modes '(agent-shell-mode))
   (defvar al/consult-shell-modes
     '(shell-mode eshell-mode vterm-mode term-mode))
@@ -438,7 +372,6 @@
             (append (list (car consult-buffer-sources) source)
                     (cdr consult-buffer-sources))))))
 
-;; Recent files appear as a source in `consult-buffer'.
 (use-package recentf
   :ensure nil
   :init
@@ -446,8 +379,6 @@
   :custom
   (recentf-max-saved-items 200))
 
-;; Embark actions and export (`embark-export' to an ibuffer list) on
-;; consult candidates.
 (use-package embark-consult
   :ensure t
   :demand t
@@ -457,7 +388,6 @@
   :ensure t
   :bind ("M-s l" . consult-ls-git-ls-files))
 
-;; Persist history over Emacs restarts. Vertico sorts by history position.
 (use-package savehist
   :init
   (savehist-mode)
@@ -470,7 +400,6 @@
   (completion-category-overrides '((file (styles partial-completion))))
   (completion-category-defaults nil)
   (completion-pcm-leading-wildcard t))
-
 
 (use-package paredit
   :hook emacs-lisp-mode
@@ -495,8 +424,6 @@
 (use-package whitespace
   :init (add-hook 'prog-mode-hook 'whitespace-mode)
   :config
-  ;; speed: only flag problems; marking every space and newline makes
-  ;; each redisplay fontify the whole visible text
   (setq whitespace-style '(face trailing tabs tab-mark space-before-tab missing-newline-at-eof)))
 
 (use-package gptel
@@ -530,7 +457,6 @@
   :ensure t
   :config
   (setq eglot-ignored-server-capabilities '(:semanticTokensProvider))
-  ;; speed: don't log every JSON-RPC message
   (setq eglot-events-buffer-config '(:size 0)))
 
 (use-package vterm
@@ -546,7 +472,6 @@
   (aw-keys '(?a ?s ?d ?f ?g ?h ?j ?k ?l))
   :config
   (setq aw-display-mode-overlay nil)
-  ;; the agents side panel is entered with M-SPC a a instead
   (add-to-list 'aw-ignored-buffers " *agents*")
   (ace-window-display-mode))
 
@@ -556,10 +481,8 @@
 
 (use-package docker)
 
-
-;; TODO: create cursors from phi-search matches
 (use-package multiple-cursors
-  :bind (("C-S-c C-S-c" . mc/edit-lines) ;; TODO: breaks with relative line number mode?
+  :bind (("C-S-c C-S-c" . mc/edit-lines)
          ("C->" . mc/mark-next-like-this)
          ("C-<" . mc/mark-previous-like-this)
          ("C-c C-<" . mc/mark-all-like-this))
@@ -590,7 +513,6 @@
   (add-hook 'xref-backend-functions #'dumb-jump-xref-activate)
   (setq xref-show-definitions-function #'xref-show-definitions-completing-read))
 
-
 (use-package crux
   :ensure t
   :init
@@ -614,7 +536,6 @@
 (use-package yasnippet-snippets
   :ensure t)
 
-
 (use-package wgrep
   :config
   (setq wgrep-auto-save-buffer t))
@@ -637,15 +558,11 @@
 (use-package tramp
   :ensure nil
   :config
-  ;; use the PATH the remote login shell builds
   (add-to-list 'tramp-remote-path 'tramp-own-remote-path)
-  ;; plain ssh pipe for async processes (needed for ACP/JSON-RPC agents)
   (connection-local-set-profile-variables
    'al/direct-async '((tramp-direct-async-process . t)))
   (connection-local-set-profiles
    '(:application tramp :protocol "ssh") 'al/direct-async)
-  ;; no pty for direct async (pty echo breaks ACP/JSON-RPC agents),
-  ;; and reuse TRAMP's ssh master socket instead of a fresh handshake
   (add-to-list 'tramp-connection-properties
                (list "\\`/ssh:\\(?:[^@:]+@\\)?lamov\\.com:" "direct-async"
                      (list "-T" "-o"
@@ -654,8 +571,6 @@
                                     "tramp.%C"
                                     (or small-temporary-file-directory
                                         tramp-compat-temporary-file-directory))))))
-  ;; keep the shared ssh master alive after TRAMP stops using it, so
-  ;; reconnects reuse it; same socket as above (%% because it's a format string)
   (setq tramp-ssh-controlmaster-options
         (concat "-o ControlMaster=auto"
                 " -o ControlPath="
@@ -663,13 +578,11 @@
                                   (or small-temporary-file-directory
                                       tramp-compat-temporary-file-directory))
                 " -o ControlPersist=10000m"))
-  ;; speed: no lock files on remote hosts
   (setq remote-file-name-inhibit-locks t))
 
 (use-package vc
   :ensure nil
   :config
-  ;; speed: only probe for git; checking every backend is slow over TRAMP
   (setq vc-handled-backends '(Git)))
 
 (use-package cider
@@ -679,7 +592,6 @@
   :ensure t
   :ensure-system-package
   ((claude-agent-acp . "npm install -g @agentclientprotocol/claude-agent-acp"))
-  ;; the package doesn't autoload the Claude starter, so declare it here
   :commands (al/agent-latest-show al/agent-shell-switch-tree
              agent-shell-anthropic-start-claude-code al/acp-mux-sessions
              al/agents-panel al/agents-panel-select
@@ -695,8 +607,6 @@
   (define-key al/meta-spc-map (kbd "a :") 'al/agents-panel-quick-exit)
   (define-key al/meta-spc-map (kbd "a \"") 'al/agents-panel-quick-jump)
   :config
-  ;; TRAMP: agent runs on the remote host, so give it host-local paths,
-  ;; and map the agent's plain paths back to the remote host
   (defun al/agent-shell-tramp-path (path)
     "Map PATH between Emacs TRAMP names and the remote agent's local paths."
     (cond ((null path) path)
@@ -707,9 +617,6 @@
           (t path)))
   (setq agent-shell-path-resolver-function #'al/agent-shell-tramp-path)
 
-  ;; Claude in Chrome: headless sessions only connect with --chrome, so
-  ;; local shells run Claude through a wrapper that adds it (TRAMP shells
-  ;; run on the remote host, where neither the wrapper nor Chrome is)
   (defun al/agent-shell-claude-chrome (orig &rest args)
     "Start local Claude shells with Claude in Chrome on."
     (let ((agent-shell-anthropic-claude-environment
@@ -717,8 +624,6 @@
                                                   (plist-get args :buffer)))
                agent-shell-anthropic-claude-environment
              (cons (concat "CLAUDE_CODE_EXECUTABLE="
-                           ;; user-emacs-directory is the .emacs.d state
-                           ;; dir, the wrapper lives next to init.el
                            (expand-file-name "bin/claude-chrome"
                                              (file-name-directory
                                               user-init-file)))
@@ -727,11 +632,6 @@
   (advice-add 'agent-shell-anthropic-make-claude-client
               :around #'al/agent-shell-claude-chrome)
 
-  ;; Run Claude through acp-mux (bin/acp-mux), a daemon on the agent's
-  ;; host that keeps it running when Emacs or the connection goes away.
-  ;; Reload the shell (or resume the session) to reattach; several shells,
-  ;; from any machine, can attach to one session. Sessions run until
-  ;; killed from `al/acp-mux-sessions' or `acp-mux kill' on the host.
   (defvar al/agent-shell-use-mux t
     "Non-nil to run Claude shells through acp-mux.")
 
@@ -783,8 +683,6 @@ Nil stands for this machine, offered as \"local\"."
                                          nil t nil nil "local")))
               (unless (equal host "local") host))))))
 
-  ;; acp-mux session list: g refresh, RET open, k kill (history stays on
-  ;; disk, so a killed session can still be resumed)
   (defvar-local al/acp-mux--remote nil
     "TRAMP prefix of the host this session list shows, nil for this machine.")
 
@@ -896,7 +794,6 @@ Nil stands for this machine, offered as \"local\"."
                      agent-shell-viewport-edit-mode-map))
     (keymap-set map "C-x K" #'al/agent-shell-kill))
 
-  ;; TRAMP: buffer transcript appends for remote shells, write once per turn
   (defvar-local al/agent-shell--transcript-pending nil
     "List of (FILE-PATH . TEXT) waiting to be appended, newest first.")
   (defvar al/agent-shell--transcript-flushing nil
@@ -922,7 +819,6 @@ Nil stands for this machine, offered as \"local\"."
             (let ((entries (nreverse al/agent-shell--transcript-pending))
                   (al/agent-shell--transcript-flushing t))
               (setq al/agent-shell--transcript-pending nil)
-              ;; a shell has one transcript file, so grouping keeps order
               (dolist (group (seq-group-by #'car entries))
                 (agent-shell--append-transcript
                  :file-path (car group)
@@ -931,7 +827,6 @@ Nil stands for this machine, offered as \"local\"."
   (defun al/agent-shell--transcript-setup ()
     "Flush queued transcript text at turn end, on error and on kill."
     (let ((buf (current-buffer)))
-      ;; turn-complete also covers cancel; failed turns emit error instead
       (dolist (ev '(turn-complete error clean-up))
         (agent-shell-subscribe-to
          :shell-buffer buf :event ev
@@ -939,7 +834,6 @@ Nil stands for this machine, offered as \"local\"."
       (add-hook 'kill-buffer-hook #'al/agent-shell--transcript-flush nil t)))
   (add-hook 'agent-shell-mode-hook #'al/agent-shell--transcript-setup)
 
-  ;; fork: remember the parent shell and its last agent message
   (defvar-local al/agent-shell--last-message nil
     "Text of the latest agent message in this shell.")
   (defvar-local al/agent-shell--last-message-key nil
@@ -966,9 +860,6 @@ Nil stands for this machine, offered as \"local\"."
       (setq al/agent-shell-fork-info al/agent-shell--forking)))
   (add-hook 'agent-shell-mode-hook #'al/agent-shell--fork-adopt)
 
-  ;; /rename: put the session name in the buffer name.  The agent reports
-  ;; AI-generated titles the same way, so only a title that follows a
-  ;; /rename is used.
   (defvar-local al/agent-shell--base-name nil
     "Buffer name before any /rename, without a <N> suffix.")
   (defvar-local al/agent-shell--rename-pending nil
@@ -995,9 +886,6 @@ Nil stands for this machine, offered as \"local\"."
        :on-event
        (lambda (event)
          (let ((prompt (or (map-nested-elt event '(:data :prompt)) "")))
-           ;; any other prompt clears a pending /rename, e.g. one that
-           ;; failed with "no conversation yet", so a later AI-generated
-           ;; title isn't taken for it
            (with-current-buffer buf
              (setq al/agent-shell--rename-pending nil))
            (when (string-match "\\`\\s-*/rename\\_>\\s-*\\(.*\\)" prompt)
@@ -1021,8 +909,6 @@ Nil stands for this machine, offered as \"local\"."
     (let ((msg (string-trim
                 (replace-regexp-in-string "[ \t\n]+" " "
                                           (or (plist-get info :message) "")))))
-      ;; the graphical header is SVG and doesn't escape its text, so
-      ;; swap out XML-special characters (e.g. the "<2>" in buffer names)
       (replace-regexp-in-string
        "[<>&]"
        (lambda (c) (pcase c ("<" "‹") (">" "›") ("&" "＆")))
@@ -1033,7 +919,6 @@ Nil stands for this machine, offered as \"local\"."
                  (format ": “%s”" (truncate-string-to-width msg 40 nil nil "…"))))
        t t)))
 
-  ;; switch buffer: shells as a tree, forks under their parent
   (defun al/agent-shell--parent (shell)
     (when-let* ((info (buffer-local-value 'al/agent-shell-fork-info shell))
                 (parent (or (plist-get info :parent-buffer)
@@ -1111,14 +996,6 @@ prefix that continues the tree on a line below the label."
                              :shell-buffer shell :existing-only t))
                           shell)))
 
-  ;; agents panel: a side window listing running agent shells as a tree,
-  ;; each as two lines (name, then directory), in a stable order with the
-  ;; active shell underlined, and ● (working) or ○ (ready) in front.
-  ;; Below them, acp-mux sessions no shell shows (◌), here and on hosts
-  ;; TRAMP is connected to; RET attaches.
-  ;; It survives C-x 1 (no-delete-other-windows), C-x o and ace-window
-  ;; skip it (M-SPC a a enters it), and its buffer refuses to be killed,
-  ;; so killing buffers leaves it in place.
   (defvar al/agents-panel-buffer " *agents*")
   (defvar al/agents-panel--timer nil)
   (defvar al/agents-panel--picking nil
@@ -1470,7 +1347,6 @@ Shows the panel first if hidden.  ACTION runs with the panel selected."
             (t (unless win (al/agents-panel))
                (select-window (get-buffer-window al/agents-panel-buffer))))))
 
-  ;; header: after the project name, show the path and fork info
   (defun al/agent-shell--header-extend (orig state &rest args)
     (let* ((model (apply orig state args))
            (cell (assq :project-name model))
@@ -1488,13 +1364,11 @@ Shows the panel first if hidden.  ACTION runs with the panel selected."
   (advice-add 'agent-shell--make-header-model
               :around #'al/agent-shell--header-extend)
 
-  ;; header: drop the big icon, keep just the two text lines
   (defun al/agent-shell--header-compact (geometry)
     (let* ((char-height (map-elt geometry :char-height))
            (font-size (map-elt geometry :font-size))
            (pad (/ font-size 4))
            (top-y (+ pad font-size))
-           ;; the renderer puts the bottom line this far below the top one
            (bottom-y (+ top-y char-height (- char-height font-size))))
       (map-put! geometry :image-width 0)
       (map-put! geometry :image-height 0)
@@ -1505,7 +1379,6 @@ Shows the panel first if hidden.  ACTION runs with the panel selected."
   (advice-add 'agent-shell--svg-header-geometry
               :filter-return #'al/agent-shell--header-compact)
 
-  ;; latest message: a buffer that always shows the agent's latest message
   (defvar al/agent-latest-buffer-name "*Agent Latest*")
   (defvar al/agent-latest--key nil
     "(SHELL-BUFFER . MESSAGE-GROUP) of the message currently shown.")

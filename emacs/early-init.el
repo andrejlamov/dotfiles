@@ -1,9 +1,6 @@
-;; -*- lexical-binding: t; -*-
-;; gc: no collections during startup; init.el lowers it afterwards
+;;; -*- lexical-binding: t -*-
 (setq gc-cons-threshold most-positive-fixnum)
 
-;; frame: turn bars and fringes off before the first frame is drawn,
-;; and don't resize the frame when they or the font change
 (setq frame-inhibit-implied-resize t)
 (setq default-frame-alist
       (append '((menu-bar-lines . 0)
@@ -17,7 +14,6 @@
       scroll-bar-mode nil)
 (setq visible-bell nil)
 
-;; native-comp: don't pop up *Warnings* while compiling in the background
 (setq native-comp-async-report-warnings-errors 'silent)
 
 (setq use-package-always-defer t)

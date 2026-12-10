@@ -1,6 +1,4 @@
-;;; mono-themes.el --- Shared palette for the monochrome themes -*- lexical-binding: t -*-
-
-;;; Code:
+;;; -*- lexical-binding: t -*-
 
 (require 'color)
 (require-theme 'modus-themes)
@@ -188,4 +186,3 @@ and a tenth of that toward white."
                         palette nil overrides 'mono-themes-faces)))
 
 (provide 'mono-themes)
-;;; mono-themes.el ends here

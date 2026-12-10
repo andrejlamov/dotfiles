@@ -1,6 +1,4 @@
-;;; matrix-mono-theme.el --- Monochrome green-on-black theme -*- lexical-binding: t -*-
-
-;;; Code:
+;;; -*- lexical-binding: t -*-
 
 (require 'mono-themes)
 
@@ -8,4 +6,3 @@
                     mono-themes-green-palette)
 
 (provide 'matrix-mono-theme)
-;;; matrix-mono-theme.el ends here

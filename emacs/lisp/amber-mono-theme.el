@@ -1,6 +1,4 @@
-;;; amber-mono-theme.el --- Monochrome amber-on-black theme -*- lexical-binding: t -*-
-
-;;; Code:
+;;; -*- lexical-binding: t -*-
 
 (require 'mono-themes)
 
@@ -8,4 +6,3 @@
                     (mono-themes-recolor mono-themes-green-palette (/ 36.0 360) 1.5))
 
 (provide 'amber-mono-theme)
-;;; amber-mono-theme.el ends here
