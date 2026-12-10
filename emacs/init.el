@@ -3,7 +3,7 @@
 (with-eval-after-load 'package
   (add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t))
 
-(add-to-list 'load-path (expand-file-name "../lisp"))
+(add-to-list 'load-path (expand-file-name "lisp" user-emacs-directory))
 
 (use-package s)
 (use-package dash)
@@ -50,7 +50,9 @@
 
   ;; theme
   (require 'ef-themes)
-  (load-theme 'ef-duo-dark t nil)
+  (add-to-list 'custom-theme-load-path
+               (expand-file-name "lisp" user-emacs-directory))
+  (load-theme 'amber-mono t nil)
   (if (equal (system-name) "asus-void")
       (set-face-attribute 'default nil :height 100)
     (set-face-attribute 'default nil :height 120))
