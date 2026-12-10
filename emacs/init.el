@@ -1387,6 +1387,14 @@ Shows the panel first if hidden.  ACTION runs with the panel selected."
   (advice-add 'agent-shell--svg-header-geometry
               :filter-return #'al/agent-shell--header-compact)
 
+  (defun al/agent-shell-redraw-headers (&rest _)
+    "Rebuild every agent shell's header, which bakes in the theme's colors."
+    (dolist (buf (buffer-list))
+      (with-current-buffer buf
+        (when (derived-mode-p 'agent-shell-mode)
+          (agent-shell--update-header-and-mode-line)))))
+  (add-hook 'enable-theme-functions #'al/agent-shell-redraw-headers)
+
   (defvar al/agent-latest-buffer-name "*Agent Latest*")
   (defvar al/agent-latest--key nil
     "(SHELL-BUFFER . MESSAGE-GROUP) of the message currently shown.")
