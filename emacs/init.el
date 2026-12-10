@@ -423,7 +423,6 @@
   :ensure t
   :bind
   (("C-:" . avy-goto-char-2)
-   ("C-;" . avy-goto-char)
    ("C-M-;" . avy-goto-char-in-line)
    :map isearch-mode-map
    ("C-;" . avy-isearch)))
@@ -604,6 +603,7 @@
              al/agents-panel al/agents-panel-select
              al/agents-panel-quick-exit al/agents-panel-quick-jump)
   :init
+  (keymap-global-set "C-;" #'al/agents-panel-quick-exit)
   (define-key al/meta-spc-map (kbd "a m") 'al/acp-mux-sessions)
   (define-key al/meta-spc-map (kbd "a n") 'agent-shell-anthropic-start-claude-code)
   (define-key al/meta-spc-map (kbd "a l") 'al/agent-latest-show)
