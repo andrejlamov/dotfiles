@@ -7,10 +7,22 @@
 // disconnects the session keeps running; loading or resuming the same
 // session id later attaches to the live agent and replays what was missed.
 // Several clients can attach to one session: all see its updates, and the
-// first to answer a permission request wins. Sessions live until killed:
+// first to answer a permission request wins. Since only the prompting
+// client is waiting on the reply, every client also gets a `_mux/busy'
+// notification ({sessionId, busy}) when a turn starts (before the
+// prompt, which the other clients get as user_message_chunk) or ends, and on
+// attaching while one runs. The other clients attached when a prompt is
+// sent see it as agent-shell's experimental `session/push': a push
+// request, the turn's updates, then a `session_push_end' update. Clients
+// without push support answer the request with an error, which is
+// dropped. A client can tag a session, to tell its own sessions from the
+// others: `_meta.acpMux.tag' (a string) in session/new, fork, load or
+// resume sets it; acp-mux drops it from what the agent gets. Sessions live
+// until killed:
 //
 //   acp-mux attach            stdio <-> daemon (starts the daemon if needed)
-//   acp-mux list [--json]     live sessions, attached clients, idle time
+//   acp-mux list [--json] [--tag TAG]
+//                             live sessions, attached clients, idle time
 //   acp-mux kill ID...        stop sessions (history stays on disk)
 //   acp-mux stop              stop the daemon and every session
 //
@@ -74,6 +86,18 @@ function reply(id, response) {
 
 function rpcError(message, code = -32603) {
   return { error: { code, message } };
+}
+
+// Takes the session tag out of _meta.acpMux: returns [tag or null, params for the agent].
+function takeTag(params) {
+  const meta = params._meta;
+  if (!meta || typeof meta !== 'object' || !('acpMux' in meta)) return [null, params];
+  const { acpMux, ...rest } = meta;
+  const tag = acpMux && typeof acpMux.tag === 'string' && acpMux.tag ? acpMux.tag : null;
+  const out = { ...params };
+  if (Object.keys(rest).length) out._meta = rest;
+  else delete out._meta;
+  return [tag, out];
 }
 
 // ---------------------------------------------------------------- daemon
@@ -153,6 +177,7 @@ class Session {
     this.id = id; // null until session/new or session/fork answers
     this.cwd = null;
     this.title = null;
+    this.tag = null;
     this.firstPrompt = null;
     this.state = null; // last load/new result: modes, models, configOptions
     this.clients = new Set();
@@ -221,11 +246,37 @@ class Session {
     }
   }
 
+  busyNotification() {
+    return { jsonrpc: '2.0', method: '_mux/busy', params: { sessionId: this.id, busy: this.busy > 0 } };
+  }
+
+  pushTurn(sender, params) {
+    const others = [...this.clients].filter((c) => c !== sender);
+    for (const c of others)
+      c.send({ jsonrpc: '2.0', id: c.nextId++, method: 'session/push', params: { sessionId: this.id, prompt: params.prompt } });
+    return others;
+  }
+
+  endPush(clients) {
+    const params = { sessionId: this.id, update: { sessionUpdate: 'session_push_end' } };
+    for (const c of clients)
+      if (this.clients.has(c)) c.send({ jsonrpc: '2.0', method: 'session/update', params });
+  }
+
+  turnStarted() {
+    if (this.busy++ === 0) this.broadcast(this.busyNotification());
+  }
+
+  turnEnded() {
+    if (--this.busy === 0) this.broadcast(this.busyNotification());
+  }
+
   attach(conn, replay) {
     this.clients.add(conn);
     conn.sessions.add(this);
     for (const params of replay)
       conn.send({ jsonrpc: '2.0', method: 'session/update', params });
+    if (this.busy) conn.send(this.busyNotification());
   }
 
   deliverPending(conn) {
@@ -250,6 +301,7 @@ class Session {
     return {
       sessionId: this.id,
       title: this.title || (this.firstPrompt || '').split('\n')[0].slice(0, 80) || null,
+      tag: this.tag,
       cwd: this.cwd,
       pid: this.agent.pid,
       clients: this.clients.size,
@@ -355,12 +407,17 @@ class Conn {
 
   async forward(s, method, params) {
     s.touch();
-    if (method === 'session/prompt') {
+    const pushed = method === 'session/prompt' ? s.pushTurn(this, params) : null;
+    if (pushed) {
+      // busy first: other clients take the prompt copy as part of a turn only once it has started
+      s.turnStarted();
       s.recordPrompt(this, params);
-      s.busy++;
     }
     const response = await s.agent.request(method, params);
-    if (method === 'session/prompt') s.busy--;
+    if (pushed) {
+      s.turnEnded();
+      s.endPush(pushed);
+    }
     s.touch();
     if (!response.error && s.state) {
       if (method === 'session/set_mode' && s.state.modes) s.state.modes.currentModeId = params.modeId;
@@ -402,9 +459,12 @@ class Daemon {
 
   // session/new and session/fork: a fresh agent hosts the new session.
   async startSession(conn, method, params) {
+    const [tag, agentParams] = takeTag(params);
+    params = agentParams;
     const agent = await this.takeSpare();
     const s = new Session(this, agent, null);
     s.cwd = params.cwd || null;
+    s.tag = tag;
     s.attach(conn, []);
     const response = await agent.request(method, params);
     if (response.error || !response.result || !response.result.sessionId) {
@@ -424,11 +484,14 @@ class Daemon {
   // session/load and session/resume: attach to the live session, or start
   // an agent that loads it from disk.
   async openSession(conn, method, params) {
+    const [tag, agentParams] = takeTag(params);
+    params = agentParams;
     const id = params.sessionId;
     let s = this.sessions.get(id);
     if (s) {
       const response = (await s.ready) || {};
       if (response.error) return response;
+      if (tag) s.tag = tag;
       if (s.clients.has(conn)) return { result: { ...s.state } };
       // load replays everything we have; resume shows the latest turn,
       // which is what happened while the client was away.
@@ -440,6 +503,7 @@ class Daemon {
     const agent = await this.takeSpare();
     s = new Session(this, agent, id);
     s.cwd = params.cwd || null;
+    s.tag = tag;
     this.sessions.set(id, s);
     s.attach(conn, []);
     s.ready = agent.request(method, params);
@@ -553,9 +617,9 @@ function duration(seconds) {
   return `${Math.floor(seconds / 86400)}d${Math.floor((seconds % 86400) / 3600)}h`;
 }
 
-async function list(json) {
+async function list(json, tag) {
   const result = await control('_mux/list', {});
-  const sessions = result ? result.sessions : [];
+  const sessions = (result ? result.sessions : []).filter((s) => tag === undefined || s.tag === tag);
   sessions.sort((a, b) => b.idleSeconds - a.idleSeconds);
   if (json) {
     console.log(JSON.stringify(sessions));
@@ -565,10 +629,10 @@ async function list(json) {
     console.log('no sessions');
     return;
   }
-  const rows = [['SESSION', 'STATE', 'IDLE', 'CLIENTS', 'CWD', 'TITLE']];
+  const rows = [['SESSION', 'STATE', 'IDLE', 'CLIENTS', 'TAG', 'CWD', 'TITLE']];
   for (const s of sessions)
     rows.push([s.sessionId, s.state, s.state === 'idle' ? duration(s.idleSeconds) : '-',
-               String(s.clients), s.cwd || '', s.title || '']);
+               String(s.clients), s.tag || '-', s.cwd || '', s.title || '']);
   const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
   for (const r of rows)
     console.log(r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(widths[i]))).join('  '));
@@ -581,8 +645,11 @@ async function main() {
       return runDaemon();
     case 'attach':
       return attach();
-    case 'list':
-      return list(args.includes('--json'));
+    case 'list': {
+      const i = args.indexOf('--tag');
+      if (i >= 0 && !args[i + 1]) throw new Error('usage: acp-mux list [--json] [--tag TAG]');
+      return list(args.includes('--json'), i >= 0 ? args[i + 1] : undefined);
+    }
     case 'kill': {
       if (!args.length) throw new Error('usage: acp-mux kill SESSION-ID...');
       const result = await control('_mux/kill', { sessionIds: args });

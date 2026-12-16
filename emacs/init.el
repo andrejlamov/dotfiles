@@ -740,7 +740,8 @@ Nil stands for this machine, offered as \"local\"."
   (define-derived-mode al/acp-mux-mode tabulated-list-mode "acp-mux"
     "Live acp-mux sessions on a host."
     (setq tabulated-list-format [("Session" 9 t) ("State" 8 t) ("Idle" 14 nil)
-                                 ("Clients" 8 t) ("Dir" 30 t) ("Title" 0 nil)])
+                                 ("Clients" 8 t) ("Tag" 14 t) ("Dir" 30 t)
+                                 ("Title" 0 nil)])
     (add-hook 'tabulated-list-revert-hook #'al/acp-mux--refresh nil t)
     (tabulated-list-init-header))
   (keymap-set al/acp-mux-mode-map "RET" #'al/acp-mux-open)
@@ -768,8 +769,9 @@ Nil stands for this machine, offered as \"local\"."
   (defun al/acp-mux-open ()
     "Show the session at point, attaching a new shell if none shows it."
     (interactive nil al/acp-mux-mode)
+                             (or .tag "-")
     (let* ((id (or (tabulated-list-get-id) (user-error "No session here")))
-           (dir (aref (tabulated-list-get-entry) 4))
+           (dir (aref (tabulated-list-get-entry) 5))
            (shell (seq-find (lambda (b)
                               (equal (map-nested-elt
                                       (buffer-local-value 'agent-shell--state b)
