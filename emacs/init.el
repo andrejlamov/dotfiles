@@ -245,7 +245,7 @@
     (when-let* (((boundp 'al/agent-shell-fork-info))
                 (info (buffer-local-value 'al/agent-shell-fork-info buffer)))
       (format "⑂ %s %s"
-              (replace-regexp-in-string "\\`.* @ " ""
+              (replace-regexp-in-string " [^ ]+ agent\\(<[0-9]+>\\)?\\'" ""
                                         (or (plist-get info :parent) "?"))
               (format-time-string "%H:%M" (plist-get info :time)))))
 
@@ -685,6 +685,41 @@
   (advice-add 'agent-shell-anthropic-make-claude-client
               :around #'al/agent-shell-claude-mux)
 
+  (defvar-local al/acp-mux--turn-running nil
+    "Non-nil while acp-mux reports a prompt running in this shell's session.
+The prompt may come from another client, which `shell-maker-busy' misses.")
+
+  (defun al/agent-shell-working-p ()
+    (or (shell-maker-busy) al/acp-mux--turn-running))
+
+  (defun al/acp-mux--show-turn (buffer)
+    (with-current-buffer buffer
+      (when (and al/acp-mux--turn-running agent-shell-show-busy-indicator)
+        (agent-shell-heartbeat-start
+         :heartbeat (map-elt agent-shell--state :heartbeat)))))
+
+  (defun al/acp-mux--on-busy (event)
+    "Track acp-mux's `_mux/busy' notification in EVENT's shell."
+    (when (equal (map-nested-elt event '(:acp-notification method)) "_mux/busy")
+      (with-current-buffer (map-nested-elt event '(:state :buffer))
+        (setq al/acp-mux--turn-running
+              (map-nested-elt event '(:acp-notification params busy)))
+        (cond (al/acp-mux--turn-running (al/acp-mux--show-turn (current-buffer)))
+              ((not (shell-maker-busy))
+               (agent-shell-heartbeat-stop
+                :heartbeat (map-elt agent-shell--state :heartbeat)))))
+      t))
+  (advice-add 'agent-shell-anthropic--notification-handler
+              :before-until #'al/acp-mux--on-busy)
+
+  (defun al/acp-mux--turn-setup ()
+    (let ((buf (current-buffer)))
+      (dolist (ev '(prompt-ready turn-complete))
+        (agent-shell-subscribe-to
+         :shell-buffer buf :event ev
+         :on-event (lambda (_) (al/acp-mux--show-turn buf))))))
+  (add-hook 'agent-shell-mode-hook #'al/acp-mux--turn-setup)
+
   (defun al/acp-mux--read-remote ()
     "The current buffer's TRAMP prefix, else one picked from open buffers.
 Nil stands for this machine, offered as \"local\"."
@@ -735,6 +770,7 @@ Nil stands for this machine, offered as \"local\"."
                                  (al/acp-mux--duration .idleSeconds)
                                "-")
                              (number-to-string .clients)
+                             (or .tag "-")
                              (or .cwd "")
                              (or .title "")))))
            (al/acp-mux--sessions al/acp-mux--remote))))
@@ -771,7 +807,6 @@ Nil stands for this machine, offered as \"local\"."
   (defun al/acp-mux-open ()
     "Show the session at point, attaching a new shell if none shows it."
     (interactive nil al/acp-mux-mode)
-                             (or .tag "-")
     (let* ((id (or (tabulated-list-get-id) (user-error "No session here")))
            (dir (aref (tabulated-list-get-entry) 5))
            (shell (seq-find (lambda (b)
@@ -898,6 +933,31 @@ Nil stands for this machine, offered as \"local\"."
       (setq al/agent-shell-fork-info al/agent-shell--forking)))
   (add-hook 'agent-shell-mode-hook #'al/agent-shell--fork-adopt)
 
+  (defvar al/ssh-hostnames (make-hash-table :test #'equal))
+
+  (defun al/ssh-hostname (alias)
+    "The HostName ~/.ssh/config gives ALIAS, or ALIAS itself."
+    (with-memoization (gethash alias al/ssh-hostnames)
+      (with-temp-buffer
+        (if (and (eql 0 (call-process "ssh" nil t nil "-G" alias))
+                 (progn (goto-char (point-min))
+                        (re-search-forward "^hostname \\(.+\\)$" nil t)))
+            (match-string 1)
+          alias))))
+
+  (defun al/agent-shell--pwd ()
+    (let* ((dir (abbreviate-file-name default-directory))
+           (remote (file-remote-p dir))
+           (host (file-remote-p dir 'host)))
+      (format "%s@%s:%s"
+              (or (file-remote-p dir 'user) user-login-name)
+              (if host (al/ssh-hostname host) (system-name))
+              (directory-file-name (string-remove-prefix (or remote "") dir)))))
+
+  (defun al/agent-shell-buffer-name (agent-name _project-name)
+    (format "(%s) %s agent" (al/agent-shell--pwd) (downcase agent-name)))
+  (setq agent-shell-buffer-name-format #'al/agent-shell-buffer-name)
+
   (defvar-local al/agent-shell--base-name nil
     "Buffer name before any /rename, without a <N> suffix.")
   (defvar-local al/agent-shell--rename-pending nil
@@ -912,7 +972,7 @@ Nil stands for this machine, offered as \"local\"."
         (unless al/agent-shell--base-name
           (setq al/agent-shell--base-name
                 (replace-regexp-in-string "<[0-9]+>\\'" "" old)))
-        (let ((new (rename-buffer (format "%s: %s" al/agent-shell--base-name title) t)))
+        (let ((new (rename-buffer (format "%s %s" title al/agent-shell--base-name) t)))
           (when viewport
             (with-current-buffer viewport
               (rename-buffer (concat new agent-shell-viewport--suffix) t)))))))
@@ -1066,7 +1126,7 @@ REMOTE is a TRAMP prefix, nil for this machine; SESSIONS are alists.")
                     (concat
                      (format " Agents: %d active, %d working" (length shells)
                              (seq-count (lambda (b) (with-current-buffer b
-                                                      (shell-maker-busy)))
+                                                      (al/agent-shell-working-p)))
                                         shells))
                      (when (> detached 0)
                        (format ", %d detached" detached)))))))
@@ -1160,7 +1220,7 @@ REMOTE is a TRAMP prefix, nil for this machine; SESSIONS are alists.")
        (concat
         (cond ((al/agent-shell--ended-p shell)
                (propertize "● " 'face 'error 'help-echo "Session ended"))
-              ((with-current-buffer shell (shell-maker-busy))
+              ((with-current-buffer shell (al/agent-shell-working-p))
                (propertize "● " 'face 'warning 'help-echo "Working"))
               (t (propertize "○ " 'face 'success 'help-echo "Ready")))
         (propertize prefix 'face 'shadow)
