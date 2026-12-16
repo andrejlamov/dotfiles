@@ -649,21 +649,23 @@
   (defvar al/agent-shell-use-mux t
     "Non-nil to run Claude shells through acp-mux.")
 
+  (defvar al/acp-mux-script
+    (expand-file-name "acp-mux/acp-mux" (file-name-directory user-init-file))
+    "The acp-mux script in the dotfiles' submodule.")
+
   (defun al/acp-mux--program (remote)
-    "The acp-mux command on REMOTE, or the repo's copy when REMOTE is nil."
+    "The acp-mux command on REMOTE, or the submodule's script when REMOTE is nil."
     (if remote
         "acp-mux"
-      (expand-file-name "bin/acp-mux" (file-name-directory user-init-file))))
+      al/acp-mux-script))
 
   (defun al/acp-mux-install (remote)
-    "Copy bin/acp-mux to ~/.local/bin on REMOTE (a TRAMP prefix)."
+    "Copy the submodule's acp-mux to ~/.local/bin on REMOTE (a TRAMP prefix)."
     (interactive (list (or (al/acp-mux--read-remote)
-                           (user-error "Local shells run the repo's acp-mux"))))
+                           (user-error "Local shells run the submodule's acp-mux"))))
     (let ((target (concat remote "~/.local/bin/acp-mux")))
       (make-directory (file-name-directory target) t)
-      (copy-file (expand-file-name "bin/acp-mux"
-                                   (file-name-directory user-init-file))
-                 target t)
+      (copy-file al/acp-mux-script target t)
       (set-file-modes target #o755)
       (message "Installed acp-mux on %s" remote)))
 

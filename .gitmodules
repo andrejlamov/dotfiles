@@ -1,0 +1,3 @@
+[submodule "emacs/acp-mux"]
+	path = emacs/acp-mux
+	url = https://github.com/andrejlamov/acp-mux
