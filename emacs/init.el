@@ -625,6 +625,12 @@
           (t path)))
   (setq agent-shell-path-resolver-function #'al/agent-shell-tramp-path)
 
+  (defun al/agent-shell-local-transcript-path ()
+    "Transcript path for local shells; nil over TRAMP, where each append re-uploads the file."
+    (unless (file-remote-p default-directory)
+      (agent-shell--default-transcript-file-path)))
+  (setq agent-shell-transcript-file-path-function #'al/agent-shell-local-transcript-path)
+
   (defun al/agent-shell-claude-chrome (orig &rest args)
     "Start local Claude shells with Claude in Chrome on."
     (let ((agent-shell-anthropic-claude-environment
