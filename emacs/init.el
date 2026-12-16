@@ -781,23 +781,43 @@ Nil stands for this machine, offered as \"local\"."
                           :session-id id
                           :new-session t)))
 
+  (defun al/acp-mux--solely-attached-session (shell)
+    "(REMOTE . ID) of SHELL's acp-mux session when SHELL is its only client."
+    (let ((remote (file-remote-p (buffer-local-value 'default-directory shell)))
+          (id (map-nested-elt (buffer-local-value 'agent-shell--state shell)
+                              '(:session :id))))
+      (when-let* (((and id al/agent-shell-use-mux))
+                  (session (seq-find
+                            (lambda (s) (equal (alist-get 'sessionId s) id))
+                            (al/acp-mux--sessions remote)))
+                  ((<= (alist-get 'clients session) 1)))
+        (cons remote id))))
+
+  (defun al/acp-mux--kill-session (session)
+    "Kill SESSION, a (REMOTE . ID) pair."
+    (message "%s" (string-trim (al/acp-mux--call (car session) "kill" (cdr session))))
+    (al/agents-panel--fetch-mux-sessions))
+
   (defun al/agent-shell-kill ()
     "Kill this agent shell, and its acp-mux session if no other shell is attached."
     (interactive)
     (let* ((shell (or (al/agents-panel--shell-of (current-buffer))
                       (user-error "Not in an agent shell")))
-           (remote (file-remote-p (buffer-local-value 'default-directory shell)))
-           (id (map-nested-elt (buffer-local-value 'agent-shell--state shell)
-                               '(:session :id)))
-           (sole-client (and id al/agent-shell-use-mux
-                             (when-let* ((session (seq-find
-                                                   (lambda (s) (equal (alist-get 'sessionId s) id))
-                                                   (al/acp-mux--sessions remote))))
-                               (<= (alist-get 'clients session) 1)))))
+           (orphaned (al/acp-mux--solely-attached-session shell)))
       (kill-buffer shell)
-      (when (and sole-client (not (buffer-live-p shell)))
-        (message "%s" (string-trim (al/acp-mux--call remote "kill" id)))
-        (al/agents-panel--fetch-mux-sessions))))
+      (when (and orphaned (not (buffer-live-p shell)))
+        (al/acp-mux--kill-session orphaned))))
+
+  (defun al/agent-shell-restart-kill-mux-session (orig &rest args)
+    "Restart the shell, then kill the acp-mux session it left behind."
+    (let* ((shell (agent-shell--current-shell))
+           (orphaned (and shell (al/acp-mux--solely-attached-session shell))))
+      (apply orig args)
+      (when (and orphaned
+                 (not (buffer-live-p shell))
+                 (not (equal (cdr orphaned) (plist-get args :session-id))))
+        (al/acp-mux--kill-session orphaned))))
+  (advice-add 'agent-shell-restart :around #'al/agent-shell-restart-kill-mux-session)
   (dolist (map (list agent-shell-mode-map agent-shell-viewport-view-mode-map
                      agent-shell-viewport-edit-mode-map))
     (keymap-set map "C-x K" #'al/agent-shell-kill))
