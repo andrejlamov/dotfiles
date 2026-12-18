@@ -118,8 +118,7 @@
 
   (setq redisplay-skip-fontification-on-input t
         fast-but-imprecise-scrolling t
-        inhibit-compacting-font-caches t
-        auto-window-vscroll nil)
+        inhibit-compacting-font-caches t)
   (setq-default bidi-paragraph-direction 'left-to-right
                 bidi-inhibit-bpa t)
 
