@@ -601,10 +601,12 @@
   :commands (al/agent-latest-show al/agent-shell-switch-tree
              agent-shell-anthropic-start-claude-code al/acp-mux-sessions
              al/agents-panel al/agents-panel-select
-             al/agents-panel-quick-exit al/agents-panel-quick-jump)
+             al/agents-panel-quick-exit al/agents-panel-quick-jump
+             al/agent-shell-tag)
   :init
   (keymap-global-set "C-;" #'al/agents-panel-quick-exit)
   (define-key al/meta-spc-map (kbd "a m") 'al/acp-mux-sessions)
+  (define-key al/meta-spc-map (kbd "a t") 'al/agent-shell-tag)
   (define-key al/meta-spc-map (kbd "a n") 'agent-shell-anthropic-start-claude-code)
   (define-key al/meta-spc-map (kbd "a l") 'al/agent-latest-show)
   (define-key al/meta-spc-map (kbd "a r") 'agent-shell-restart)
@@ -789,6 +791,65 @@ Nil stands for this machine, offered as \"local\"."
     (tabulated-list-init-header))
   (keymap-set al/acp-mux-mode-map "RET" #'al/acp-mux-open)
   (keymap-set al/acp-mux-mode-map "k" #'al/acp-mux-kill)
+  (keymap-set al/acp-mux-mode-map "t" #'al/acp-mux-tag)
+
+  (defun al/acp-mux--read-tag ()
+    (completing-read "Tag: " (al/agents-panel--section-tags)))
+
+  (defun al/acp-mux--response-to (id)
+    "The JSON-RPC response with ID among the complete lines of this buffer."
+    (seq-some (lambda (line)
+                (let ((msg (ignore-errors
+                             (json-parse-string line :object-type 'alist))))
+                  (and (equal (alist-get 'id msg) id)
+                       (not (alist-get 'method msg))
+                       msg)))
+              (butlast (split-string (buffer-string) "\n"))))
+
+  (defun al/acp-mux--retag (remote id dir tag)
+    "Tag the live acp-mux session ID (in DIR on REMOTE) with TAG.
+Briefly attaches as a client, resuming the session with the tag in its _meta."
+    (let* ((default-directory (or remote "~/"))
+           (buffer (generate-new-buffer " *acp-mux-tag*"))
+           (process (make-process :name "acp-mux-tag" :buffer buffer
+                                  :command (list (al/acp-mux--program remote) "attach")
+                                  :connection-type 'pipe :noquery t :file-handler t))
+           (request `((jsonrpc . "2.0") (id . 1) (method . "session/resume")
+                      (params . ((sessionId . ,id) (cwd . ,dir) (mcpServers . [])
+                                 (_meta . ((acpMux . ((tag . ,tag)))))))))
+           response)
+      (unwind-protect
+          (with-current-buffer buffer
+            (process-send-string process (concat (json-serialize request) "\n"))
+            (while (and (not (setq response (al/acp-mux--response-to 1)))
+                        (process-live-p process))
+              (accept-process-output process 10))
+            (when-let* ((err (or (alist-get 'error response)
+                                 (and (not response) "no response"))))
+              (error "acp-mux could not tag %s: %S" id err)))
+        (delete-process process)
+        (kill-buffer buffer))))
+
+  (defun al/acp-mux-tag (tag)
+    "Tag the session at point with TAG."
+    (interactive (list (al/acp-mux--read-tag)) al/acp-mux-mode)
+    (let ((id (or (tabulated-list-get-id) (user-error "No session here"))))
+      (al/acp-mux--retag al/acp-mux--remote id (aref (tabulated-list-get-entry) 5) tag)
+      (revert-buffer)))
+
+  (defun al/agent-shell-tag (tag)
+    "Tag this agent shell's acp-mux session with TAG."
+    (interactive (list (al/acp-mux--read-tag)))
+    (let* ((shell (or (al/agents-panel--shell-of (current-buffer))
+                      (user-error "Not in an agent shell")))
+           (dir (buffer-local-value 'default-directory shell))
+           (id (or (map-nested-elt (buffer-local-value 'agent-shell--state shell)
+                                   '(:session :id))
+                   (user-error "This shell has no session yet"))))
+      (al/acp-mux--retag (file-remote-p dir) id
+                         (directory-file-name (file-local-name dir)) tag)
+      (al/agents-panel--fetch-mux-sessions)
+      (message "Tagged %s with %s" id tag)))
 
   (defun al/acp-mux-sessions (remote)
     "List acp-mux sessions on REMOTE, with how long each has been idle."
@@ -1108,8 +1169,6 @@ prefix that continues the tree on a line below the label."
 REMOTE is a TRAMP prefix, nil for this machine; SESSIONS are alists.")
   (defvar al/agents-panel--mux-processes nil
     "Alist of (REMOTE . PROCESS) for each host's latest `acp-mux list'.")
-  (defvar al/agents-panel-section-tags '("threads-app")
-    "acp-mux session tags that get their own section in the agents panel.")
 
   (defface al/agents-panel-active '((t :underline t))
     "Face for the active shell in the agents panel.")
@@ -1279,9 +1338,18 @@ REMOTE is a TRAMP prefix, nil for this machine; SESSIONS are alists.")
                   (alist-get 'tag s)))
               al/agents-panel--mux-sessions))
 
+  (defun al/agents-panel--section-tags ()
+    "Sorted tags of the acp-mux sessions on all known hosts; each gets a section."
+    (sort (seq-uniq (delq nil (mapcar #'al/agents-panel--section-tag
+                                      (mapcan (lambda (entry)
+                                                (mapcar (lambda (s) (alist-get 'tag s))
+                                                        (cdr entry)))
+                                              al/agents-panel--mux-sessions))))
+          #'string<))
+
   (defun al/agents-panel--section-tag (tag)
-    "TAG when it has its own section in the panel, else nil."
-    (car (member tag al/agents-panel-section-tags)))
+    "TAG when it names a section, nil when the session is untagged."
+    (and (stringp tag) (not (string-empty-p tag)) tag))
 
   (defun al/agents-panel--tagged-tree-candidates ()
     "Tree candidates as (SECTION-TAG . CAND), each fork filed under its root's tag."
@@ -1320,7 +1388,7 @@ REMOTE is a TRAMP prefix, nil for this machine; SESSIONS are alists.")
        (mapconcat (lambda (tag)
                     (funcall section tag (concat (funcall shells-in tag)
                                                  (funcall sessions-in tag))))
-                  al/agents-panel-section-tags)
+                  (al/agents-panel--section-tags))
        (funcall section "Detached" (funcall sessions-in nil)))))
 
   (defun al/agents-panel--item-start (pos)
