@@ -613,7 +613,11 @@
   (define-key al/meta-spc-map (kbd "a a") 'al/agents-panel-select)
   (define-key al/meta-spc-map (kbd "a :") 'al/agents-panel-quick-exit)
   (define-key al/meta-spc-map (kbd "a \"") 'al/agents-panel-quick-jump)
+  :custom
+  (shell-maker-prompt-before-killing-buffer nil)
   :config
+  (setq agent-shell-session-restore-verbosity 'full)
+
   (defun al/agent-shell-tramp-path (path)
     "Map PATH between Emacs TRAMP names and the remote agent's local paths."
     (cond ((null path) path)
@@ -1102,6 +1106,8 @@ prefix that continues the tree on a line below the label."
 REMOTE is a TRAMP prefix, nil for this machine; SESSIONS are alists.")
   (defvar al/agents-panel--mux-processes nil
     "Alist of (REMOTE . PROCESS) for each host's latest `acp-mux list'.")
+  (defvar al/agents-panel-section-tags '("threads-app")
+    "acp-mux session tags that get their own section in the agents panel.")
 
   (defface al/agents-panel-active '((t :underline t))
     "Face for the active shell in the agents panel.")
@@ -1263,18 +1269,57 @@ REMOTE is a TRAMP prefix, nil for this machine; SESSIONS are alists.")
           "\n")
          'al/item .sessionId 'al/session session 'mouse-face 'highlight))))
 
+  (defun al/agents-panel--mux-session-tag (id)
+    "Tag of the acp-mux session ID on any known host, or nil."
+    (seq-some (lambda (entry)
+                (when-let* ((s (seq-find (lambda (s) (equal (alist-get 'sessionId s) id))
+                                         (cdr entry))))
+                  (alist-get 'tag s)))
+              al/agents-panel--mux-sessions))
+
+  (defun al/agents-panel--section-tag (tag)
+    "TAG when it has its own section in the panel, else nil."
+    (car (member tag al/agents-panel-section-tags)))
+
+  (defun al/agents-panel--tagged-tree-candidates ()
+    "Tree candidates as (SECTION-TAG . CAND), each fork filed under its root's tag."
+    (let (tag)
+      (mapcar (lambda (cand)
+                (when (equal (car cand) (buffer-name (cdr cand)))
+                  (setq tag (al/agents-panel--section-tag
+                             (al/agents-panel--mux-session-tag
+                              (map-nested-elt (buffer-local-value 'agent-shell--state
+                                                                  (cdr cand))
+                                              '(:session :id))))))
+                (cons tag cand))
+              (al/agent-shell--tree-candidates t))))
+
   (defun al/agents-panel--render (width)
     "Return the panel text for a window WIDTH columns wide."
-    (let ((active (when-let* ((win (al/agents-panel--main-window)))
-                    (al/agents-panel--shell-of (window-buffer win))))
-          (detached (al/agents-panel--detached-sessions)))
+    (let* ((active (when-let* ((win (al/agents-panel--main-window)))
+                     (al/agents-panel--shell-of (window-buffer win))))
+           (cands (al/agents-panel--tagged-tree-candidates))
+           (detached (al/agents-panel--detached-sessions))
+           (shells-in (lambda (tag)
+                        (mapconcat (lambda (c) (al/agents-panel--shell-item (cdr c) width active))
+                                   (seq-filter (lambda (c) (equal (car c) tag)) cands))))
+           (sessions-in (lambda (tag)
+                          (mapconcat (lambda (s) (al/agents-panel--session-item s width))
+                                     (seq-filter (lambda (s)
+                                                   (equal (al/agents-panel--section-tag
+                                                           (alist-get 'tag s))
+                                                          tag))
+                                                 detached))))
+           (section (lambda (title body)
+                      (unless (string-empty-p body)
+                        (concat (propertize (format "\n%s\n" title) 'face 'shadow) body)))))
       (concat
-       (mapconcat (lambda (cand) (al/agents-panel--shell-item cand width active))
-                  (al/agent-shell--tree-candidates t))
-       (when detached
-         (concat (propertize "\nDetached\n" 'face 'shadow)
-                 (mapconcat (lambda (s) (al/agents-panel--session-item s width))
-                            detached))))))
+       (funcall shells-in nil)
+       (mapconcat (lambda (tag)
+                    (funcall section tag (concat (funcall shells-in tag)
+                                                 (funcall sessions-in tag))))
+                  al/agents-panel-section-tags)
+       (funcall section "Detached" (funcall sessions-in nil)))))
 
   (defun al/agents-panel--item-start (pos)
     "Start of the item at POS, or POS when it is not inside one."
