@@ -615,6 +615,8 @@
   (define-key al/meta-spc-map (kbd "a \"") 'al/agents-panel-quick-jump)
   :custom
   (shell-maker-prompt-before-killing-buffer nil)
+  (agent-shell-header-style 'text)
+  (agent-shell-busy-indicator-frames '("|" "/" "-" "\\"))
   :config
   (setq agent-shell-session-restore-verbosity 'full)
 
@@ -1505,29 +1507,6 @@ Shows the panel first if hidden.  ACTION runs with the panel selected."
       model))
   (advice-add 'agent-shell--make-header-model
               :around #'al/agent-shell--header-extend)
-
-  (defun al/agent-shell--header-compact (geometry)
-    (let* ((char-height (map-elt geometry :char-height))
-           (font-size (map-elt geometry :font-size))
-           (pad (/ font-size 4))
-           (top-y (+ pad font-size))
-           (bottom-y (+ top-y char-height (- char-height font-size))))
-      (map-put! geometry :image-width 0)
-      (map-put! geometry :image-height 0)
-      (map-put! geometry :icon-text-x (map-elt geometry :icon-x))
-      (map-put! geometry :icon-text-y top-y)
-      (map-put! geometry :total-height (+ bottom-y (* 2 pad)))
-      geometry))
-  (advice-add 'agent-shell--svg-header-geometry
-              :filter-return #'al/agent-shell--header-compact)
-
-  (defun al/agent-shell-redraw-headers (&rest _)
-    "Rebuild every agent shell's header, which bakes in the theme's colors."
-    (dolist (buf (buffer-list))
-      (with-current-buffer buf
-        (when (derived-mode-p 'agent-shell-mode)
-          (agent-shell--update-header-and-mode-line)))))
-  (add-hook 'enable-theme-functions #'al/agent-shell-redraw-headers)
 
   (defvar al/agent-latest-buffer-name "*Agent Latest*")
   (defvar al/agent-latest--key nil
